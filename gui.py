@@ -3,7 +3,7 @@
 import os
 import threading
 import tkinter as tk
-from tkinter import messagebox, scrolledtext, filedialog, simpledialog
+from tkinter import ttk, messagebox, scrolledtext, filedialog, simpledialog
 
 from winopt import hardware as hw
 from winopt import games as gm

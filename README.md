@@ -1,4 +1,4 @@
-# NitroWin (v0.0.2)
+# NitroWin (v0.0.4)
 
 Programa de otimização reversível do Windows 10/11.
 
@@ -28,7 +28,7 @@ Programa de otimização reversível do Windows 10/11.
 
 ## Instalação
 
-Zip disponível em Downloads: `WindowsOpt_0.0.1.zip` (ou `G:\Projetos\windows-opt\install.ps1`).
+Zip disponível em Downloads: `WindowsOpt_0.0.4.zip` (ou `G:\Projetos\windows-opt\install.ps1`).
 
 ```powershell
 pip install -r requirements.txt
