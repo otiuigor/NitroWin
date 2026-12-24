@@ -25,6 +25,7 @@ TEXT_MAIN = "#e8ecf4"
 TEXT_MUT  = "#8b93a8"
 ACCENT    = "#00e5ff"   # ciano jogos
 ACCENT_D  = "#00b8d9"
+ACCENT_STRONG = "#00d4ff"
 GREEN     = "#00ff88"   # sucesso/aplicar
 GREEN_D   = "#00cc6a"
 RED       = "#ff4d4d"
