@@ -49,7 +49,7 @@ class WinOptApp:
 
         frm = ttk.Frame(self.root, padding=5)
         frm.pack(fill="both", expand=True)
-        self.games_list = ttk.Listbox(frm, height=8)
+        self.games_list = tk.Listbox(frm, height=8)
         self.games_list.pack(side="left", fill="y", padx=5)
         self.text = scrolledtext.ScrolledText(frm, height=22)
         self.text.pack(side="right", fill="both", expand=True, padx=5)
