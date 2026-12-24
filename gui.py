@@ -285,12 +285,31 @@ class WinOptApp:
                   relief="flat", padx=18, pady=11, font=("Segoe UI", 12, "bold"),
                   command=self.ai_recommend).pack(anchor="w", padx=14, pady=(0, 10))
 
+        card3 = self._card(f, "Configuracoes detectadas (usadas pela IA)")
+        card3.pack(fill="x", pady=6)
+        cfg = tk.Frame(card3, bg=BG_CARD)
+        cfg.pack(fill="x", padx=14, pady=(0, 12))
+        btn_cfg = tk.Frame(cfg, bg=BG_CARD)
+        btn_cfg.pack(fill="x", pady=(0, 8))
+        tk.Button(btn_cfg, text="Escanear hardware", bg=ACCENT_D, fg="#fff",
+                  relief="flat", padx=14, pady=8, font=FONT_BOLD,
+                  command=self.scan_hardware).pack(side="left", padx=(0, 8))
+        tk.Button(btn_cfg, text="Detectar jogos", bg=ACCENT_D, fg="#fff",
+                  relief="flat", padx=14, pady=8, font=FONT_BOLD,
+                  command=self.detect_games).pack(side="left")
+        self.cfg_text = tk.Label(cfg, text="Nenhuma configuracao detectada ainda.",
+                                 bg=BG_CARD, fg=TEXT_MUT, font=FONT_MONO,
+                                 justify="left")
+        self.cfg_text.pack(anchor="w", padx=14, pady=(8, 0))
+        self._update_cfg_text()
+
     # ---------- Acoes ----------
     def scan_hardware(self):
         self.hardware_info = hw.scan()
         self.hw_label.config(text=self._hw_text(self.hardware_info), fg=TEXT_MAIN)
         self.hw_detail.config(text=self._hw_text(self.hardware_info), fg=TEXT_MAIN)
         self.log("Hardware: " + str(self.hardware_info))
+        self._update_cfg_text()
 
     def _hw_text(self, h):
         return ("CPU: " + str(h["cpu_cores"]) + " nucleos / " + str(h["cpu_threads"]) + " threads\n"
@@ -304,6 +323,24 @@ class WinOptApp:
             self.games_list.insert(tk.END, g["name"])
             self.log("Jogo detectado: " + g["name"] + " (" + g["install_dir"] + ")")
         self.log(str(len(self.games)) + " jogos detectados.")
+        self._update_cfg_text()
+
+    def _update_cfg_text(self):
+        linhas = []
+        if self.hardware_info:
+            linhas.append("Hardware: " + str(self.hardware_info.get("cpu_cores", 0)) + " nucleos, "
+                          + str(self.hardware_info.get("ram_total_gb", 0)) + " GB RAM, "
+                          + (self.hardware_info.get("gpus", [""])[0] if self.hardware_info.get("gpus") else "sem GPU"))
+        else:
+            linhas.append("Hardware: nao escaneado")
+        if self.games:
+            nomes = ", ".join(g["name"] for g in self.games[:5])
+            if len(self.games) > 5:
+                nomes += " e mais " + str(len(self.games) - 5)
+            linhas.append("Jogos: " + nomes)
+        else:
+            linhas.append("Jogos: nao detectados")
+        self.cfg_text.config(text="\n".join(linhas))
 
     def add_game_manual(self):
         folder = filedialog.askdirectory(title="Selecione a pasta do jogo")
