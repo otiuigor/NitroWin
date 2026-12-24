@@ -1,0 +1,10 @@
+dist/
+build/
+installer_output/
+__pycache__/
+*.spec
+backups/
+*.pyc
+.venv/
+.env
+*.lnk
