@@ -1,6 +1,7 @@
 """Interface grafica (Tkinter) do NitroWin - otimizador Windows 10/11."""
 
 import os
+import sys
 import threading
 import tkinter as tk
 from tkinter import ttk, messagebox, scrolledtext, filedialog, simpledialog
@@ -486,6 +487,10 @@ class WinOptApp:
 
 
 def main():
+    if getattr(sys, "frozen", False):
+        os.chdir(os.path.dirname(sys.executable))
+    else:
+        os.chdir(os.path.dirname(os.path.abspath(__file__)))
     root = tk.Tk()
     app = WinOptApp(root)
     root.mainloop()
