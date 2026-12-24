@@ -1,4 +1,4 @@
-# Windows Opt (v0.0.1)
+# NitroWin (v0.0.2)
 
 Programa de otimização reversível do Windows 10/11.
 
