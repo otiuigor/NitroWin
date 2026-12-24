@@ -1,5 +1,5 @@
 #define MyAppName "NitroWin"
-#define MyAppVersion "0.0.3"
+#define MyAppVersion "0.0.4"
 #define MyAppPublisher "otiuigor"
 #define MyAppExeName "NitroWin.exe"
 
@@ -12,7 +12,7 @@ DefaultDirName={localappdata}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 OutputDir=G:\Projetos\windows-opt\installer_output
-OutputBaseFilename=NitroWin_Setup_0.0.3
+OutputBaseFilename=NitroWin_Setup_0.0.4
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

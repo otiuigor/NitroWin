@@ -2,6 +2,7 @@
 
 import os
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk, messagebox, scrolledtext, filedialog, simpledialog
 
@@ -33,7 +34,7 @@ class WinOptApp:
     def __init__(self, root):
         self.root = root
         self.root.title("NitroWin")
-        self.root.geometry("1080x720")
+        self.root.geometry("1120x760")
         self.root.configure(bg=BG_ROOT)
         self.hardware_info = None
         self.games = []
@@ -43,9 +44,12 @@ class WinOptApp:
         self.win_backup_path = None
         self.current_section = None
         self.sections = {}
+        self.assistant = ai.RealtimeAssistant(on_log=self._assistant_log)
+        self.assistant_running = False
         self.setup_styles()
         self.create_layout()
         self.show_section("dashboard")
+        self._update_ai_status()
 
     def setup_styles(self):
         style = ttk.Style()
@@ -60,9 +64,7 @@ class WinOptApp:
         style.configure("TLabel", background=BG_ROOT, foreground=TEXT_MAIN)
         style.configure("Muted.TLabel", background=BG_ROOT, foreground=TEXT_MUTED, font=("Segoe UI", 9))
         style.configure("Title.TLabel", background=BG_ROOT, foreground=TEXT_MAIN, font=("Segoe UI", 16, "bold"))
-        style.configure("Subtitle.TLabel", background=BG_ROOT, foreground=TEXT_MUTED, font=("Segoe UI", 11))
         style.configure("CardTitle.TLabel", background=BG_CARD, foreground=TEXT_MAIN, font=("Segoe UI", 12, "bold"))
-        style.configure("CardText.TLabel", background=BG_CARD, foreground=TEXT_MUTED, font=("Segoe UI", 10))
         style.configure("TButton", background=BG_CARD, foreground=TEXT_MAIN, borderwidth=0, focusthickness=0, padding=8)
         style.map("TButton", background=[("active", BG_CARD_HOVER)])
         style.configure("Primary.TButton", background=ACCENT_STRONG, foreground="#ffffff", padding=10)
@@ -73,19 +75,17 @@ class WinOptApp:
         style.map("Danger.TButton", background=[("active", "#dc2626")])
         style.configure("TRadiobutton", background=BG_ROOT, foreground=TEXT_MAIN)
         style.configure("TEntry", fieldbackground=BG_INPUT, foreground=TEXT_MAIN, bordercolor=BORDER)
-        style.configure("TCombobox", fieldbackground=BG_INPUT, foreground=TEXT_MAIN)
         style.configure("Vertical.TScrollbar", background=BG_CARD, troughcolor=BG_ROOT, arrowcolor=TEXT_MUTED)
 
     def create_layout(self):
-        # Sidebar
         self.sidebar = ttk.Frame(self.root, style="Sidebar.TFrame", width=220)
         self.sidebar.pack(side="left", fill="y")
         self.sidebar.pack_propagate(False)
 
         brand = ttk.Frame(self.sidebar, style="Sidebar.TFrame")
         brand.pack(fill="x", padx=12, pady=(16, 8))
-        ttk.Label(brand, text="NitroWin", font=("Segoe UI", 18, "bold"), foreground=TEXT_MAIN, background=BG_SIDEBAR).pack(anchor="w")
-        ttk.Label(brand, text="Otimizador v0.0.3", font=("Segoe UI", 9), foreground=ACCENT, background=BG_SIDEBAR).pack(anchor="w")
+        tk.Label(brand, text="NitroWin", bg=BG_SIDEBAR, fg=TEXT_MAIN, font=("Segoe UI", 18, "bold")).pack(anchor="w")
+        tk.Label(brand, text="Otimizador v0.0.4", bg=BG_SIDEBAR, fg=ACCENT, font=("Segoe UI", 9)).pack(anchor="w")
 
         nav_items = [
             ("dashboard", " Visão Geral"),
@@ -94,36 +94,37 @@ class WinOptApp:
             ("optimize", " Otimização"),
             ("ai", " IA & Busca"),
         ]
+        self._nav_buttons = {}
         for key, label in nav_items:
             btn = tk.Button(self.sidebar, text=label, anchor="w", font=("Segoe UI", 11),
                             bg=BG_SIDEBAR, fg=TEXT_MUTED, activebackground=BG_CARD, activeforeground=TEXT_MAIN,
                             relief="flat", bd=0, padx=16, pady=10, cursor="hand2",
                             command=lambda k=key: self.show_section(k))
             btn.pack(fill="x", pady=2)
-            self._nav_buttons = getattr(self, "_nav_buttons", {})
             self._nav_buttons[key] = btn
 
-        # Status rodapé sidebar
-        ttk.Label(self.sidebar, text="Motor de IA: embutido", font=("Segoe UI", 8), foreground=TEXT_MUTED, background=BG_SIDEBAR).pack(side="bottom", anchor="w", padx=12, pady=8)
+        # assistente toggle no rodapé da sidebar
+        self.assistant_btn = tk.Button(self.sidebar, text=" Assistente: OFF", anchor="w", font=("Segoe UI", 10, "bold"),
+                                       bg=BG_SIDEBAR, fg=TEXT_MUTED, activebackground=BG_CARD, activeforeground=TEXT_MAIN,
+                                       relief="flat", bd=0, padx=16, pady=10, cursor="hand2",
+                                       command=self.toggle_assistant)
+        self.assistant_btn.pack(side="bottom", fill="x", pady=(0, 4))
+        tk.Label(self.sidebar, text="Motor IA: embutido", bg=BG_SIDEBAR, fg=TEXT_MUTED, font=("Segoe UI", 8)).pack(side="bottom", anchor="w", padx=12, pady=(0, 8))
 
-        # Área principal
         self.main = ttk.Frame(self.root)
         self.main.pack(side="left", fill="both", expand=True)
 
-        # Container de seções
         self.content = ttk.Frame(self.main)
         self.content.pack(fill="both", expand=True, padx=16, pady=16)
 
-        # Log inferior
         log_frame = ttk.Frame(self.main)
         log_frame.pack(fill="x", padx=16, pady=(0, 12))
-        ttk.Label(log_frame, text="Log de atividade", style="Muted.TLabel").pack(anchor="w")
-        self.text = scrolledtext.ScrolledText(log_frame, height=8, bg=BG_INPUT, fg=TEXT_MAIN,
+        tk.Label(log_frame, text="Log de atividade", bg=BG_ROOT, fg=TEXT_MUTED, font=("Segoe UI", 9)).pack(anchor="w")
+        self.text = scrolledtext.ScrolledText(log_frame, height=9, bg=BG_INPUT, fg=TEXT_MAIN,
                                             insertbackground=TEXT_MAIN, font=("Consolas", 9),
                                             relief="flat", borderwidth=1)
         self.text.pack(fill="x")
 
-        # Cria as seções
         self._build_dashboard()
         self._build_hardware()
         self._build_games()
@@ -146,14 +147,26 @@ class WinOptApp:
             f.pack_forget()
         self.sections[key].pack(fill="both", expand=True)
         self.current_section = key
-        # highlight nav
-        for k, btn in getattr(self, "_nav_buttons", {}).items():
+        for k, btn in self._nav_buttons.items():
             btn.configure(bg=BG_CARD if k == key else BG_SIDEBAR,
                           fg=TEXT_MAIN if k == key else TEXT_MUTED)
 
     def log(self, msg):
         self.text.insert("end", msg + "\n")
         self.text.see("end")
+
+    def _assistant_log(self, msg):
+        self.root.after(0, lambda m=msg: self.log(m))
+
+    def _update_ai_status(self):
+        if ai.has_llm():
+            self.ai_status_label.config(text="Motor: embutido (llama.cpp). Modelo: BAIXADO e pronto.", fg=GREEN)
+            self.download_btn.config(state="disabled", bg="#334155", fg=TEXT_MUTED)
+            self.delete_btn.config(state="normal")
+        else:
+            self.ai_status_label.config(text="Motor: embutido (llama.cpp). Modelo: NÃO baixado.", fg=YELLOW)
+            self.download_btn.config(state="normal", bg=PURPLE, fg="#ffffff")
+            self.delete_btn.config(state="disabled")
 
     # ---------- Dashboard ----------
     def _build_dashboard(self):
@@ -173,12 +186,6 @@ class WinOptApp:
         tk.Button(btns, text="Escanear hardware", bg=ACCENT_STRONG, fg="#fff", relief="flat", padx=12, pady=6, command=self.scan_hardware).pack(side="left", padx=(0, 8))
         tk.Button(btns, text="Detectar jogos", bg=BG_CARD_HOVER, fg=TEXT_MAIN, relief="flat", padx=12, pady=6, command=self.detect_games).pack(side="left", padx=(0, 8))
         tk.Button(btns, text="Revertar tudo", bg=RED, fg="#fff", relief="flat", padx=12, pady=6, command=self.revert).pack(side="left")
-
-        card3 = self._card(f, "Status da IA")
-        card3.pack(fill="x", pady=6)
-        self.ai_status_label = tk.Label(card3, text="Motor de IA: embutido (llama.cpp). Modelo: não baixado.", bg=BG_CARD, fg=TEXT_MUTED, font=("Segoe UI", 10))
-        self.ai_status_label.pack(anchor="w", padx=12, pady=(0, 10))
-        tk.Button(card3, text="Baixar modelo de IA (~490 MB)", bg=PURPLE, fg="#fff", relief="flat", padx=12, pady=6, command=self.download_ai).pack(anchor="w", padx=12, pady=(0, 10))
 
     # ---------- Hardware ----------
     def _build_hardware(self):
@@ -238,28 +245,30 @@ class WinOptApp:
         acts = tk.Frame(card2, bg=BG_CARD)
         acts.pack(fill="x", padx=12, pady=(0, 10))
         tk.Button(acts, text="Aplicar otimização", bg=GREEN, fg="#0b101d", relief="flat", padx=14, pady=8, command=self.apply_optimization).pack(side="left", padx=(0, 8))
-        tk.Button(acts, text="Otimizar e iniciar (ao vivo)", bg=ACCENT_STRONG, fg="#fff", relief="flat", padx=14, pady=8, command=self.live_optimize).pack(side="left", padx=(0, 8))
-        tk.Button(acts, text="Revertar alterações", bg=RED, fg="#fff", relief="flat", padx=14, pady=8, command=self.revert).pack(side="left")
+        tk.Button(acts, text="Otimizar com IA (testes)", bg=ACCENT_STRONG, fg="#fff", relief="flat", padx=14, pady=8, command=self.ai_optimize_game).pack(side="left", padx=(0, 8))
+        tk.Button(acts, text="Otimizar e iniciar (ao vivo)", bg=BG_CARD_HOVER, fg=TEXT_MAIN, relief="flat", padx=14, pady=8, command=self.live_optimize).pack(side="left", padx=(0, 8))
+        tk.Button(acts, text="Revertar alterações", bg=RED, fg="#fff", relief="flat", padx=14, pady=8, command=self.revert).pack(side="left", padx=(0, 8))
 
     # ---------- IA ----------
     def _build_ai(self):
         f = self._section_frame("ai")
         tk.Label(f, text="IA & Busca", bg=BG_ROOT, fg=TEXT_MAIN, font=("Segoe UI", 18, "bold")).pack(anchor="w")
-        tk.Label(f, text="Recomendações inteligentes e pesquisa na internet.", bg=BG_ROOT, fg=TEXT_MUTED, font=("Segoe UI", 10)).pack(anchor="w", pady=(2, 12))
+        tk.Label(f, text="Recomendações inteligentes e pesquisa automática na internet.", bg=BG_ROOT, fg=TEXT_MUTED, font=("Segoe UI", 10)).pack(anchor="w", pady=(2, 12))
 
         card = self._card(f, "Modelo de IA (local)")
         card.pack(fill="x", pady=6)
-        self.ai_status_label = tk.Label(card, text="Motor: embutido (llama.cpp). Modelo: não baixado.", bg=BG_CARD, fg=TEXT_MUTED, font=("Segoe UI", 10))
+        self.ai_status_label = tk.Label(card, text="Motor: embutido (llama.cpp). Modelo: verificando...", bg=BG_CARD, fg=TEXT_MUTED, font=("Segoe UI", 10))
         self.ai_status_label.pack(anchor="w", padx=12, pady=(0, 8))
-        tk.Button(card, text="Baixar modelo de IA (~490 MB)", bg=PURPLE, fg="#fff", relief="flat", padx=12, pady=6, command=self.download_ai).pack(anchor="w", padx=12, pady=(0, 10))
+        btns = tk.Frame(card, bg=BG_CARD)
+        btns.pack(fill="x", padx=12, pady=(0, 10))
+        self.download_btn = tk.Button(btns, text="Baixar modelo de IA (~490 MB)", bg=PURPLE, fg="#fff", relief="flat", padx=12, pady=6, command=self.download_ai)
+        self.download_btn.pack(side="left", padx=(0, 8))
+        self.delete_btn = tk.Button(btns, text="Apagar modelo de IA", bg=RED, fg="#fff", relief="flat", padx=12, pady=6, command=self.delete_ai)
+        self.delete_btn.pack(side="left")
 
         card2 = self._card(f, "Recomendação")
         card2.pack(fill="x", pady=6)
         tk.Button(card2, text="Gerar recomendação IA", bg=ACCENT_STRONG, fg="#fff", relief="flat", padx=12, pady=6, command=self.ai_recommend).pack(anchor="w", padx=12, pady=(0, 10))
-
-        card3 = self._card(f, "Pesquisa na internet")
-        card3.pack(fill="x", pady=6)
-        tk.Button(card3, text="Pesquisar otimização Windows/jogos", bg=BG_CARD_HOVER, fg=TEXT_MAIN, relief="flat", padx=12, pady=6, command=self.research).pack(anchor="w", padx=12, pady=(0, 10))
 
     # ---------- Ações ----------
     def scan_hardware(self):
@@ -333,9 +342,50 @@ class WinOptApp:
     def ai_recommend(self):
         games = self.get_selected_games()
         game = games[0] if games else None
-        results = search(f"{game['name'] if game else 'Windows'} otimização desempenho {(self.hardware_info or {}).get('gpus', [''])[0]}")
-        rec = ai.recommend(self.hardware_info, game, results)
+        self.log("Buscando guias na internet para o jogo selecionado...")
+        try:
+            results = search(f"{game['name'] if game else 'Windows'} best settings optimization {(self.hardware_info or {}).get('gpus', [''])[0]}")
+            self.log(f"{len(results)} resultados encontrados.")
+        except Exception as e:
+            results = []
+            self.log(f"Erro na busca: {e}")
+        rec = ai.recommend(self.hardware_info, game, results, on_log=self.log)
         self.log(rec)
+
+    def ai_optimize_game(self):
+        games = self.get_selected_games()
+        if not games:
+            messagebox.showwarning("Aviso", "Selecione um jogo na lista.")
+            return
+        game = games[0]
+        level = self.level_var.get()
+        if self.tweakbook is None:
+            self.tweakbook = build_tweakbook(self.selected_games if self.selected_games else [game])
+
+        # janela de timer
+        timer_win = tk.Toplevel(self.root)
+        timer_win.title("Otimizando com IA")
+        timer_win.geometry("320x160")
+        timer_win.configure(bg=BG_ROOT)
+        timer_win.transient(self.root)
+        timer_win.grab_set()
+        tk.Label(timer_win, text="Otimização por IA em andamento...", bg=BG_ROOT, fg=TEXT_MAIN, font=("Segoe UI", 12, "bold")).pack(pady=(16, 6))
+        timer_label = tk.Label(timer_win, text="", bg=BG_ROOT, fg=ACCENT, font=("Segoe UI", 24, "bold"))
+        timer_label.pack(pady=6)
+        status_label = tk.Label(timer_win, text="Aguarde...", bg=BG_ROOT, fg=TEXT_MUTED, font=("Segoe UI", 9))
+        status_label.pack(pady=4)
+
+        def on_timer(seconds):
+            self.root.after(0, lambda s=seconds: timer_label.config(text=f"{s}s" if s > 0 else "Concluído"))
+
+        def worker():
+            def on_log(m):
+                self.root.after(0, lambda m=m: self.log(m))
+            ai.ai_optimize_with_tests(self.hardware_info, game, self.tweakbook, level, on_log=on_log, on_timer=on_timer)
+            self.root.after(0, lambda: timer_win.destroy())
+            self.root.after(0, lambda: messagebox.showinfo("NitroWin", "Otimização por IA concluída."))
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def live_optimize(self):
         games = self.get_selected_games()
@@ -349,6 +399,9 @@ class WinOptApp:
         ai.live_optimize(game, self.tweakbook, level, on_log=self.log)
 
     def download_ai(self):
+        if ai.has_llm():
+            messagebox.showinfo("IA", "O modelo de IA já está baixado.")
+            return
         msg = (
             "O motor de IA (llama.cpp) já vem embutido no NitroWin.\n\n"
             "Para ativar recomendações inteligentes, é preciso baixar apenas o "
@@ -372,11 +425,29 @@ class WinOptApp:
             ok = ai.setup_ai(on_log=on_log, on_progress=on_progress)
             if ok:
                 self.root.after(0, lambda: messagebox.showinfo("IA", "Modelo de IA baixado e configurado com sucesso!"))
-                self.root.after(0, lambda: self.ai_status_label.config(text="Motor: embutido (llama.cpp). Modelo: baixado.", fg=GREEN))
+                self.root.after(0, self._update_ai_status)
             else:
                 self.root.after(0, lambda: messagebox.showerror("IA", "Falha ao baixar o modelo. Verifique sua conexão."))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def delete_ai(self):
+        if not messagebox.askyesno("Apagar modelo de IA", "Remover o modelo de IA baixado?"):
+            return
+        ok = ai.delete_model(on_log=self.log)
+        if ok:
+            self._update_ai_status()
+            messagebox.showinfo("IA", "Modelo de IA removido.")
+
+    def toggle_assistant(self):
+        if self.assistant_running:
+            self.assistant.stop()
+            self.assistant_running = False
+            self.assistant_btn.config(text=" Assistente: OFF", fg=TEXT_MUTED, bg=BG_SIDEBAR)
+        else:
+            self.assistant.start()
+            self.assistant_running = True
+            self.assistant_btn.config(text=" Assistente: ON", fg=GREEN, bg=BG_SIDEBAR)
 
     def research(self):
         query = "otimização Windows 10 jogos desempenho"

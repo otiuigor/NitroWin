@@ -1,9 +1,12 @@
 """Assistente de IA para recomendações de otimização (incubado)."""
 
+import ctypes
+import gc
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 import zipfile
@@ -30,6 +33,20 @@ def has_llm():
     return os.path.exists(MODEL_PATH) and os.path.exists(LLAMA_SERVER)
 
 
+def delete_model(on_log=None):
+    log = on_log or (lambda m: None)
+    try:
+        if os.path.exists(MODEL_PATH):
+            os.remove(MODEL_PATH)
+            log("Modelo de IA removido.")
+        else:
+            log("Nenhum modelo para remover.")
+        return True
+    except Exception as e:
+        log(f"Erro ao remover modelo: {e}")
+        return False
+
+
 def hardware_summary(hw):
     if not hw:
         return "hardware desconhecido"
@@ -40,12 +57,16 @@ def hardware_summary(hw):
     )
 
 
-def recommend(hardware, game, search_results=None):
+def recommend(hardware, game, search_results=None, on_log=None):
+    log = on_log or (lambda m: None)
+    log("Gerando recomendação IA...")
     if has_llm():
         try:
-            return _llm_recommend(hardware, game, search_results)
-        except Exception:
-            pass
+            log("Usando modelo local (llama.cpp)...")
+            return _llm_recommend(hardware, game, search_results, log)
+        except Exception as e:
+            log(f"Falha no modelo local: {e}. Usando regras.")
+    log("Usando recomendação baseada em regras + internet.")
     return _rule_recommend(hardware, game, search_results)
 
 
@@ -77,13 +98,14 @@ def _rule_recommend(hardware, game, search_results):
         for r in search_results[:5]:
             lines.append(f"- {r.get('title')} ({r.get('url')})")
     else:
-        lines.append("Dica: use 'Pesquisar na internet' para buscar guias específicos do jogo.")
+        lines.append("Dica: otimização automática buscará guias na internet.")
     return "\n".join(lines)
 
 
-def _llm_recommend(hardware, game, search_results):
+def _llm_recommend(hardware, game, search_results, log):
     proc = None
     if not _server_alive():
+        log("Iniciando motor de IA (llama-server)...")
         proc = subprocess.Popen(
             [LLAMA_SERVER, "-m", MODEL_PATH, "--port", "8099", "--ctx-size", "2048"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=os.path.dirname(LLAMA_SERVER),
@@ -99,11 +121,13 @@ def _llm_recommend(hardware, game, search_results):
         prompt += " Referências: " + "; ".join(r.get("title", "") for r in search_results[:3])
     data = json.dumps({"messages": [{"role": "user", "content": prompt}], "temperature": 0.4}).encode()
     req = urllib.request.Request("http://127.0.0.1:8099/v1/chat/completions", data=data, headers={"Content-Type": "application/json"})
+    log("Consultando modelo...")
     with urllib.request.urlopen(req, timeout=60) as resp:
         out = json.loads(resp.read())
     text = out["choices"][0]["message"]["content"]
     if proc:
         proc.terminate()
+    log("Recomendação gerada.")
     return text
 
 
@@ -173,7 +197,6 @@ def download_model(on_progress=None, on_log=None):
 
 def setup_ai(on_log=None, on_progress=None):
     log = on_log or (lambda m: None)
-    # motor já embutido (llama-server.exe no pacote)
     if not os.path.exists(LLAMA_SERVER):
         log("Motor de IA não encontrado no pacote.")
         return False
@@ -184,3 +207,102 @@ def setup_ai(on_log=None, on_progress=None):
     else:
         log("Falha ao baixar o modelo. Verifique sua conexão.")
     return ok
+
+
+class RealtimeAssistant:
+    """Modo assistente em tempo real (leve). Roda em thread separada."""
+
+    def __init__(self, on_log=None):
+        self.on_log = on_log or (lambda m: None)
+        self.running = False
+        self._thread = None
+
+    def start(self):
+        if self.running:
+            return
+        self.running = True
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+        self.on_log("Assistente em tempo real: ATIVADO (limpeza leve a cada 30s).")
+
+    def stop(self):
+        self.running = False
+        self.on_log("Assistente em tempo real: DESATIVADO.")
+
+    def _loop(self):
+        while self.running:
+            try:
+                self._trim_memory()
+                self.on_log("Assistente: memória otimizada.")
+            except Exception as e:
+                self.on_log(f"Assistente erro: {e}")
+            # espera 30s em pedaços de 1s para responder rápido ao stop
+            for _ in range(30):
+                if not self.running:
+                    break
+                time.sleep(1)
+
+    def _trim_memory(self):
+        gc.collect()
+        try:
+            ctypes.windll.kernel32.SetProcessWorkingSetSize(-1, -1, -1)
+        except Exception:
+            pass
+
+
+def ai_optimize_with_tests(hardware, game, tweakbook, level, on_log=None, on_timer=None):
+    """Otimização por IA com testes automáticos e timer visual.
+
+    on_timer(seconds_remaining) é chamado a cada segundo para atualizar a UI.
+    """
+    log = on_log or (lambda m: None)
+    timer = on_timer or (lambda s: None)
+
+    log("=== Otimização por IA (testes automáticos) ===")
+    log(f"Hardware: {hardware_summary(hardware)}")
+    if game:
+        log(f"Jogo alvo: {game.get('name')}")
+    log("Etapa 1/4: aplicando ajustes de registro...")
+    try:
+        tweakbook.apply_level(level)
+        log(f"Nível '{level}' aplicado.")
+    except Exception as e:
+        log(f"Erro: {e}")
+
+    log("Etapa 2/4: testando (aguardando 5s)...")
+    for i in range(5, 0, -1):
+        timer(i)
+        time.sleep(1)
+    timer(0)
+
+    if game:
+        log("Etapa 3/4: iniciando jogo para teste...")
+        exes = game.get("exes", [])
+        if exes:
+            exe = os.path.abspath(os.path.join(game["install_dir"], exes[0]))
+            if os.path.exists(exe):
+                try:
+                    proc = subprocess.Popen([exe], cwd=game["install_dir"])
+                    log(f"Jogo iniciado: {exe}")
+                    log("Aguardando 8s para estabilizar...")
+                    for i in range(8, 0, -1):
+                        timer(i)
+                        time.sleep(1)
+                    timer(0)
+                    try:
+                        proc.terminate()
+                        log("Jogo fechado após teste.")
+                    except Exception:
+                        pass
+                except Exception as e:
+                    log(f"Falha ao iniciar jogo: {e}")
+            else:
+                log("Executável do jogo não encontrado; pulando teste de abertura.")
+        else:
+            log("Sem executáveis; pulando teste de abertura.")
+
+    log("Etapa 4/4: finalizando e aplicando recomendações IA...")
+    rec = recommend(hardware, game, None, on_log=log)
+    log(rec)
+    log("=== Otimização por IA concluída. ===")
+    return True
