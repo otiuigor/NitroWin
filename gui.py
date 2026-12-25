@@ -404,7 +404,7 @@ class WinOptApp:
             results = []
             self.log("Erro na busca: " + str(e))
         rec = ai.recommend(self.hardware_info, game, results, on_log=self.log,
-                           context=self.games)
+                           context=self.games, level=self.level_var.get())
         self.log(rec)
 
     def ai_optimize_game(self):

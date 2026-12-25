@@ -69,23 +69,25 @@ def format_game_context(games):
     return "\n".join(lines)
 
 
-def recommend(hardware, game, search_results=None, on_log=None, context=None):
+def recommend(hardware, game, search_results=None, on_log=None, context=None, level=None):
     log = on_log or (lambda m: None)
     log("Gerando recomendação IA...")
     if has_llm():
         try:
             log("Usando modelo local (llama.cpp)...")
-            return _llm_recommend(hardware, game, search_results, log, context)
+            return _llm_recommend(hardware, game, search_results, log, context, level)
         except Exception as e:
             log(f"Falha no modelo local: {e}. Usando regras.")
     log("Usando recomendação baseada em regras + internet.")
-    return _rule_recommend(hardware, game, search_results, context)
+    return _rule_recommend(hardware, game, search_results, context, level)
 
 
-def _rule_recommend(hardware, game, search_results, context=None):
+def _rule_recommend(hardware, game, search_results, context=None, level=None):
     lines = []
     lines.append("=== Recomendação NitroWin (IA incubada) ===")
     lines.append(f"Hardware: {hardware_summary(hardware)}")
+    if level:
+        lines.append(f"Nível de otimização selecionado: {level}")
     if game:
         lines.append(f"Jogo: {game.get('name')} ({game.get('install_dir')})")
         exes = ", ".join(game.get("exes", [])[:3])
@@ -117,7 +119,7 @@ def _rule_recommend(hardware, game, search_results, context=None):
     return "\n".join(lines)
 
 
-def _llm_recommend(hardware, game, search_results, log, context=None):
+def _llm_recommend(hardware, game, search_results, log, context=None, level=None):
     proc = None
     if not _server_alive():
         log("Iniciando motor de IA (llama-server)...")
@@ -129,6 +131,7 @@ def _llm_recommend(hardware, game, search_results, log, context=None):
     prompt = (
         "Você é um assistente de otimização de Windows e jogos. "
         f"Hardware: {hardware_summary(hardware)}. "
+        f"Nível de otimização selecionado: {level or 'nenhum'}. "
         f"Jogo: {(game or {}).get('name', 'nenhum')}. "
         "Recomende ajustes de desempenho de forma curta e prática."
     )
