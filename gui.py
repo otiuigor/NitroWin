@@ -129,7 +129,7 @@ class WinOptApp:
         log_frame.pack(fill="x", padx=18, pady=(0, 16))
         tk.Label(log_frame, text="Log de atividade", bg=BG_ROOT, fg=TEXT_MUT,
                  font=("Segoe UI", 9)).pack(anchor="w")
-        self.text = scrolledtext.ScrolledText(log_frame, height=8, bg=BG_INPUT, fg=TEXT_MAIN,
+        self.text = scrolledtext.ScrolledText(log_frame, height=5, bg=BG_INPUT, fg=TEXT_MAIN,
                                             insertbackground=ACCENT, font=FONT_MONO,
                                             relief="flat", borderwidth=1, highlightthickness=0,
                                             highlightbackground=BORDER)
@@ -142,7 +142,7 @@ class WinOptApp:
     def show_section(self, key):
         for k, f in self.sections.items():
             f.pack_forget()
-        self.sections[key].pack(fill="both", expand=True)
+        self.sections[key].pack(fill="both", expand=True, padx=10, pady=10)
         self.current_section = key
         for k, btn in self._nav_buttons.items():
             active = (k == key)
