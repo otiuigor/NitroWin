@@ -303,6 +303,12 @@ class WinOptApp:
         self.cfg_text.pack(anchor="w", padx=14, pady=(8, 0))
         self._update_cfg_text()
 
+        card4 = self._card(f, "Limpeza de Windows (IA)")
+        card4.pack(fill="x", pady=6)
+        tk.Button(card4, text="Procurar arquivos órfãos", bg=RED_D, fg="#fff",
+                  relief="flat", padx=18, pady=11, font=("Segoe UI", 12, "bold"),
+                  command=self.find_orphan_files).pack(anchor="w", padx=14, pady=(0, 10))
+
     # ---------- Acoes ----------
     def scan_hardware(self):
         self.hardware_info = hw.scan()
@@ -341,6 +347,22 @@ class WinOptApp:
         else:
             linhas.append("Jogos: nao detectados")
         self.cfg_text.config(text="\n".join(linhas))
+
+    def find_orphan_files(self):
+        try:
+            import winopt.cleanup as cleanup_mod
+            orphans = cleanup_mod.find_orphan_files()
+        except Exception as e:
+            self.log("Erro ao procurar arquivos órfãos: " + str(e))
+            return
+        if not orphans:
+            self.log("Nenhum arquivo órfão encontrado.")
+            return
+        self.log(str(len(orphans)) + " arquivo(s) órfão(ãos) encontrado(s):")
+        for p in orphans[:50]:
+            self.log(" - " + p)
+        if len(orphans) > 50:
+            self.log("... e mais " + str(len(orphans) - 50) + " arquivo(s).")
 
     def add_game_manual(self):
         folder = filedialog.askdirectory(title="Selecione a pasta do jogo")
