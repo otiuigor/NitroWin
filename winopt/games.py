@@ -72,22 +72,38 @@ def _exe_files(directory):
 def detect_games():
     """Detecta jogos. Retorna lista de dicts {name, install_dir, exes}."""
     games = {}
+    seen_dirs = set()
+    def _dirkey(loc):
+        try:
+            return os.path.normpath(loc).lower()
+        except Exception:
+            return loc.lower()
+    # 1) Entradas do registro: apenas se a pasta estiver sob steamapps (jogos Steam)
     for name, loc in get_uninstall_list():
         if not loc or not os.path.isdir(loc):
             continue
+        if "steamapps" not in loc:
+            continue
         exes = _exe_files(loc)
-        if exes:
+        key = _dirkey(loc)
+        if exes and key not in seen_dirs:
+            seen_dirs.add(key)
             games[name] = {"name": name, "install_dir": loc, "exes": exes}
+    # 2) Bibliotecas Steam: subpastas de steamapps\common
     for lib in get_steam_libraries():
-        if not os.path.isdir(lib):
+        common = os.path.join(lib, "steamapps", "common")
+        if not os.path.isdir(common):
             continue
         try:
-            entries = os.listdir(lib)
+            entries = os.listdir(common)
         except OSError:
             continue
         for entry in entries:
-            p = os.path.join(lib, entry)
+            p = os.path.join(common, entry)
             if os.path.isdir(p) and _exe_files(p):
-                if entry not in games:
-                    games[entry] = {"name": entry, "install_dir": p, "exes": _exe_files(p)}
+                key = _dirkey(p)
+                if key not in seen_dirs:
+                    seen_dirs.add(key)
+                    if entry not in games:
+                        games[entry] = {"name": entry, "install_dir": p, "exes": _exe_files(p)}
     return list(games.values())
