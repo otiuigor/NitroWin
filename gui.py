@@ -87,7 +87,7 @@ class WinOptApp:
         logo.pack(fill="x", padx=16, pady=(20, 10))
         tk.Label(logo, text="NITRO WIN", bg=BG_PANEL, fg=ACCENT,
                  font=("Segoe UI", 17, "bold")).pack(anchor="w")
-        tk.Label(logo, text="v0.0.4  Otimizador", bg=BG_PANEL, fg=TEXT_MUT,
+        tk.Label(logo, text="v0.0.5  Otimizador", bg=BG_PANEL, fg=TEXT_MUT,
                  font=("Segoe UI", 9)).pack(anchor="w", pady=(2, 14))
 
         self._nav_buttons = {}
