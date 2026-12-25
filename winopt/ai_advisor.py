@@ -57,20 +57,32 @@ def hardware_summary(hw):
     )
 
 
-def recommend(hardware, game, search_results=None, on_log=None):
+def format_game_context(games):
+    """Formata a lista de jogos para incluir no contexto da IA."""
+    if not games:
+        return "- Nenhum jogo detectado."
+    lines = []
+    for g in games[:20]:
+        lines.append(f"- {g.get('name')} ({g.get('install_dir')})")
+    if len(games) > 20:
+        lines.append(f"... e mais {len(games) - 20} jogos.")
+    return "\n".join(lines)
+
+
+def recommend(hardware, game, search_results=None, on_log=None, context=None):
     log = on_log or (lambda m: None)
     log("Gerando recomendação IA...")
     if has_llm():
         try:
             log("Usando modelo local (llama.cpp)...")
-            return _llm_recommend(hardware, game, search_results, log)
+            return _llm_recommend(hardware, game, search_results, log, context)
         except Exception as e:
             log(f"Falha no modelo local: {e}. Usando regras.")
     log("Usando recomendação baseada em regras + internet.")
-    return _rule_recommend(hardware, game, search_results)
+    return _rule_recommend(hardware, game, search_results, context)
 
 
-def _rule_recommend(hardware, game, search_results):
+def _rule_recommend(hardware, game, search_results, context=None):
     lines = []
     lines.append("=== Recomendação NitroWin (IA incubada) ===")
     lines.append(f"Hardware: {hardware_summary(hardware)}")
@@ -78,6 +90,9 @@ def _rule_recommend(hardware, game, search_results):
         lines.append(f"Jogo: {game.get('name')} ({game.get('install_dir')})")
         exes = ", ".join(game.get("exes", [])[:3])
         lines.append(f"Executáveis: {exes}")
+    if context:
+        lines.append("Jogos do sistema:")
+        lines.append(format_game_context(context))
     lines.append("")
     lines.append("Ajustes recomendados:")
     gpus = (hardware or {}).get("gpus", [])
@@ -102,7 +117,7 @@ def _rule_recommend(hardware, game, search_results):
     return "\n".join(lines)
 
 
-def _llm_recommend(hardware, game, search_results, log):
+def _llm_recommend(hardware, game, search_results, log, context=None):
     proc = None
     if not _server_alive():
         log("Iniciando motor de IA (llama-server)...")
@@ -117,6 +132,8 @@ def _llm_recommend(hardware, game, search_results, log):
         f"Jogo: {(game or {}).get('name', 'nenhum')}. "
         "Recomende ajustes de desempenho de forma curta e prática."
     )
+    if context:
+        prompt += " Jogos do sistema:\n" + format_game_context(context)
     if search_results:
         prompt += " Referências: " + "; ".join(r.get("title", "") for r in search_results[:3])
     data = json.dumps({"messages": [{"role": "user", "content": prompt}], "temperature": 0.4}).encode()

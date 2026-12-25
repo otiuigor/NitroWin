@@ -403,7 +403,8 @@ class WinOptApp:
         except Exception as e:
             results = []
             self.log("Erro na busca: " + str(e))
-        rec = ai.recommend(self.hardware_info, game, results, on_log=self.log)
+        rec = ai.recommend(self.hardware_info, game, results, on_log=self.log,
+                           context=self.games)
         self.log(rec)
 
     def ai_optimize_game(self):
