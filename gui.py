@@ -54,6 +54,7 @@ class WinOptApp:
         self.tweakbook = None
         self.selected_level = "leve"
         self.win_backup_path = None
+        self.orphan_files = None
         self.current_section = None
         self.sections = {}
         self.assistant = ai.RealtimeAssistant(on_log=self._assistant_log)
@@ -308,6 +309,9 @@ class WinOptApp:
         tk.Button(card4, text="Procurar arquivos órfãos", bg=RED_D, fg="#fff",
                   relief="flat", padx=18, pady=11, font=("Segoe UI", 12, "bold"),
                   command=self.find_orphan_files).pack(anchor="w", padx=14, pady=(0, 10))
+        tk.Button(card4, text="Excluir arquivos órfãos aprovados", bg=GREEN, fg="#050505",
+                  relief="flat", padx=18, pady=11, font=("Segoe UI", 12, "bold"),
+                  command=self.delete_orphan_files).pack(anchor="w", padx=14, pady=(0, 10))
 
     # ---------- Acoes ----------
     def scan_hardware(self):
@@ -358,11 +362,33 @@ class WinOptApp:
         if not orphans:
             self.log("Nenhum arquivo órfão encontrado.")
             return
+        self.orphan_files = orphans
         self.log(str(len(orphans)) + " arquivo(s) órfão(ãos) encontrado(s):")
         for p in orphans[:50]:
             self.log(" - " + p)
         if len(orphans) > 50:
             self.log("... e mais " + str(len(orphans) - 50) + " arquivo(s).")
+
+    def delete_orphan_files(self):
+        orphans = getattr(self, "orphan_files", None)
+        if not orphans:
+            self.log("Nenhum arquivo órfão aprovado para exclusão.")
+            return
+        msg = ("Deseja realmente excluir " + str(len(orphans))
+               + " arquivo(s) órfão(ãos)?")
+        if not messagebox.askyesno("Confirmar exclusão", msg):
+            self.log("Exclusão cancelada pelo usuário.")
+            return
+        removed = 0
+        for p in orphans:
+            try:
+                os.remove(p)
+                removed += 1
+                self.log("Removido: " + p)
+            except OSError as e:
+                self.log("Falha ao remover " + p + ": " + str(e))
+        if removed:
+            self.log(str(removed) + " arquivo(s) removido(s).")
 
     def add_game_manual(self):
         folder = filedialog.askdirectory(title="Selecione a pasta do jogo")
