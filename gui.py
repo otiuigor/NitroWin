@@ -13,6 +13,8 @@ from winopt import backup as bk
 from winopt.websearch import search
 from winopt import ai_advisor as ai
 from winopt import game_opt
+from winopt import overlay as ov_mod
+from winopt import tray as tray_mod
 
 # ---------- Paleta moderna (escura, jogos) ----------
 BG_ROOT   = "#0b0d14"
@@ -59,10 +61,16 @@ class WinOptApp:
         self.sections = {}
         self.assistant = ai.RealtimeAssistant(on_log=self._assistant_log)
         self.assistant_running = False
+        self.overlay = ov_mod.OptimizationOverlay(self.root)
+        self.tray = tray_mod.SystemTray("NitroWin - rodando em segundo plano")
+        self.tray.on_restore = lambda: self.root.after(0, self._restore_window)
+        self.tray.start()
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self.setup_styles()
         self.create_layout()
         self.show_section("jogos")
+        self.scan_hardware()
         self._update_ai_status()
 
     def setup_styles(self):
@@ -113,7 +121,7 @@ class WinOptApp:
                                        font=FONT_BOLD, bg=BG_PANEL, fg=TEXT_MUT,
                                        activebackground=BG_CARD_H, activeforeground=TEXT_MAIN,
                                        relief="flat", bd=0, padx=18, pady=10, cursor="hand2",
-                                       command=self.toggle_assistant)
+                                       command=lambda: self._run(self.toggle_assistant))
         self.assistant_btn.pack(fill="x", pady=(0, 4))
         tk.Label(self.sidebar, text="Motor IA embutido", bg=BG_PANEL, fg=TEXT_MUT,
                  font=("Segoe UI", 8)).pack(side="bottom", anchor="w", padx=16, pady=(0, 16))
@@ -136,6 +144,13 @@ class WinOptApp:
                                             highlightbackground=BORDER)
         self.text.pack(fill="x", pady=(4, 0))
 
+        # Barra de carregamento global (visivel apenas durante operacoes)
+        self.busy_frame = tk.Frame(self.content, bg=BG_ROOT)
+        self.busy_label = tk.Label(self.busy_frame, text="Aguarde...", bg=BG_ROOT, fg=TEXT_MUT, font=FONT)
+        self.busy_bar = ttk.Progressbar(self.busy_frame, mode="indeterminate", length=300)
+        self.busy_frame.pack(side="top", fill="x", padx=18, pady=(0, 8))
+        self.busy_frame.pack_forget()
+
         self._build_jogos()
         self._build_windows()
         self._build_ai()
@@ -156,6 +171,40 @@ class WinOptApp:
 
     def _assistant_log(self, msg):
         self.root.after(0, lambda m=msg: self.log(m))
+
+    def _on_close(self):
+        self.root.withdraw()
+        try:
+            self.log("NitroWin minimizado para a bandeja do sistema (continua em segundo plano).")
+        except Exception:
+            pass
+
+    def _restore_window(self):
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+
+    def _set_busy(self, busy):
+        if busy:
+            if not self.busy_frame.winfo_manager():
+                self.busy_frame.pack(side="top", fill="x", padx=18, pady=(0, 8))
+            try:
+                self.busy_bar.start(15)
+            except Exception:
+                pass
+        else:
+            try:
+                self.busy_bar.stop()
+            except Exception:
+                pass
+            self.busy_frame.pack_forget()
+
+    def _run(self, func):
+        self._set_busy(True)
+        try:
+            func()
+        finally:
+            self._set_busy(False)
 
     def _update_ai_status(self):
         if ai.has_llm():
@@ -206,12 +255,12 @@ class WinOptApp:
         acts = tk.Frame(card, bg=BG_CARD)
         acts.pack(fill="x", padx=14, pady=(0, 12))
         tk.Button(acts, text="Detectar jogos", bg=ACCENT_D, fg="#fff", relief="flat",
-                  padx=14, pady=9, font=FONT_BOLD, command=self.detect_games).pack(side="left", padx=(0, 8))
+                  padx=14, pady=9, font=FONT_BOLD, command=lambda: self._run(self.detect_games)).pack(side="left", padx=(0, 8))
         tk.Button(acts, text="Adicionar manualmente", bg=BG_CARD_H, fg=TEXT_MAIN,
                   relief="flat", padx=14, pady=9, font=FONT_BOLD,
-                  command=self.add_game_manual).pack(side="left", padx=(0, 8))
+                  command=lambda: self._run(self.add_game_manual)).pack(side="left", padx=(0, 8))
         tk.Button(acts, text="Remover selecionado", bg=RED_D, fg="#fff", relief="flat",
-                  padx=14, pady=9, font=FONT_BOLD, command=self.remove_game).pack(side="left")
+                  padx=14, pady=9, font=FONT_BOLD, command=lambda: self._run(self.remove_game)).pack(side="left")
         self._jk_actions = acts
 
         # Botao otimizar jogo (IA) destacado
@@ -219,10 +268,12 @@ class WinOptApp:
         opt.pack(fill="x", padx=14, pady=(0, 12))
         tk.Button(opt, text="Otimizar jogo selecionado (IA)", bg=GREEN, fg="#050505",
                   relief="flat", padx=18, pady=12, font=("Segoe UI", 13, "bold"),
-                  command=self.ai_optimize_game).pack(side="left", padx=(0, 8))
+                  command=lambda: self._run(self.ai_optimize_game)).pack(side="left", padx=(0, 8))
         tk.Button(opt, text="Otimizar e iniciar (ao vivo)", bg=ACCENT, fg="#fff",
                   relief="flat", padx=18, pady=12, font=("Segoe UI", 11, "bold"),
-                  command=self.live_optimize).pack(side="left")
+                  command=lambda: self._run(self.live_optimize)).pack(side="left")
+        tk.Label(opt, text="IA: abre o jogo, simula gameplay e mede FPS. Ao vivo: aplica ajustes enquanto o jogo roda.",
+                 bg=BG_CARD, fg=TEXT_MUT, font=("Segoe UI", 9)).pack(side="left", padx=(12, 0))
 
     # ---------- Windows ----------
     def _build_windows(self):
@@ -253,9 +304,20 @@ class WinOptApp:
         acts.pack(fill="x", padx=14, pady=(0, 12))
         tk.Button(acts, text="Aplicar otimizacao Windows", bg=GREEN, fg="#050505",
                   relief="flat", padx=18, pady=12, font=("Segoe UI", 12, "bold"),
-                  command=self.apply_optimization).pack(side="left", padx=(0, 10))
+                  command=lambda: self._run(self.apply_optimization)).pack(side="left", padx=(0, 10))
         tk.Button(acts, text="Revertar alteracoes", bg=RED_D, fg="#fff", relief="flat",
-                  padx=18, pady=12, font=("Segoe UI", 11, "bold"), command=self.revert).pack(side="left")
+                  padx=18, pady=12, font=("Segoe UI", 11, "bold"), command=lambda: self._run(self.revert)).pack(side="left")
+
+        # Hardware detectado
+        card_hw = self._card(f, "Hardware detectado")
+        card_hw.pack(fill="x", pady=(0, 10))
+        hw_frame = tk.Frame(card_hw, bg=BG_CARD)
+        hw_frame.pack(fill="x", padx=14, pady=(0, 12))
+        self.hw_label = tk.Label(hw_frame, text="Nenhuma configuracao detectada.",
+                                 bg=BG_CARD, fg=TEXT_MUT, font=FONT_MONO, justify="left")
+        self.hw_label.pack(anchor="w")
+        self.hw_detail = tk.Label(hw_frame, text="", bg=BG_CARD, fg=TEXT_MAIN, font=FONT_MONO, justify="left")
+        self.hw_detail.pack(anchor="w", pady=(4, 0))
 
     # ---------- IA ----------
     def _build_ai(self):
@@ -273,18 +335,18 @@ class WinOptApp:
         btns.pack(fill="x", padx=14, pady=(0, 10))
         self.download_btn = tk.Button(btns, text="Baixar modelo de IA (~490 MB)", bg=PURPLE,
                                       fg="#fff", relief="flat", padx=14, pady=9, font=FONT_BOLD,
-                                      command=self.download_ai)
+                                      command=lambda: self._run(self.download_ai))
         self.download_btn.pack(side="left", padx=(0, 8))
         self.delete_btn = tk.Button(btns, text="Apagar modelo de IA", bg=RED_D, fg="#fff",
                                     relief="flat", padx=14, pady=9, font=FONT_BOLD,
-                                    command=self.delete_ai)
+                                    command=lambda: self._run(self.delete_ai))
         self.delete_btn.pack(side="left")
 
         card2 = self._card(f, "Gerar recomendacao IA")
         card2.pack(fill="x", pady=6)
         tk.Button(card2, text="Gerar recomendacao IA", bg=ACCENT_STRONG, fg="#fff",
                   relief="flat", padx=18, pady=11, font=("Segoe UI", 12, "bold"),
-                  command=self.ai_recommend).pack(anchor="w", padx=14, pady=(0, 10))
+                  command=lambda: self._run(self.ai_recommend)).pack(anchor="w", padx=14, pady=(0, 10))
 
         card3 = self._card(f, "Configuracoes detectadas (usadas pela IA)")
         card3.pack(fill="x", pady=6)
@@ -294,10 +356,10 @@ class WinOptApp:
         btn_cfg.pack(fill="x", pady=(0, 8))
         tk.Button(btn_cfg, text="Escanear hardware", bg=ACCENT_D, fg="#fff",
                   relief="flat", padx=14, pady=8, font=FONT_BOLD,
-                  command=self.scan_hardware).pack(side="left", padx=(0, 8))
+                  command=lambda: self._run(self.scan_hardware)).pack(side="left", padx=(0, 8))
         tk.Button(btn_cfg, text="Detectar jogos", bg=ACCENT_D, fg="#fff",
                   relief="flat", padx=14, pady=8, font=FONT_BOLD,
-                  command=self.detect_games).pack(side="left")
+                  command=lambda: self._run(self.detect_games)).pack(side="left")
         self.cfg_text = tk.Label(cfg, text="Nenhuma configuracao detectada ainda.",
                                  bg=BG_CARD, fg=TEXT_MUT, font=FONT_MONO,
                                  justify="left")
@@ -308,10 +370,10 @@ class WinOptApp:
         card4.pack(fill="x", pady=6)
         tk.Button(card4, text="Procurar arquivos órfãos", bg=RED_D, fg="#fff",
                   relief="flat", padx=18, pady=11, font=("Segoe UI", 12, "bold"),
-                  command=self.find_orphan_files).pack(anchor="w", padx=14, pady=(0, 10))
+                  command=lambda: self._run(self.find_orphan_files)).pack(anchor="w", padx=14, pady=(0, 10))
         tk.Button(card4, text="Excluir arquivos órfãos aprovados", bg=GREEN, fg="#050505",
                   relief="flat", padx=18, pady=11, font=("Segoe UI", 12, "bold"),
-                  command=self.delete_orphan_files).pack(anchor="w", padx=14, pady=(0, 10))
+                  command=lambda: self._run(self.delete_orphan_files)).pack(anchor="w", padx=14, pady=(0, 10))
 
     # ---------- Acoes ----------
     def scan_hardware(self):
@@ -490,12 +552,19 @@ class WinOptApp:
             def on_log(m):
                 self.root.after(0, lambda m=m: self.log(m))
             game_opt.ai_optimize_game(self.hardware_info, game, self.tweakbook, level,
-                                      on_log=on_log, on_timer=on_timer)
+                                      on_log=on_log, on_timer=on_timer, overlay=self.overlay)
             self.root.after(0, lambda: timer_win.destroy())
             self.root.after(0, lambda: messagebox.showinfo("NitroWin",
                 "Otimizacao de jogo por IA concluida."))
 
-        threading.Thread(target=worker, daemon=True).start()
+        def run_worker():
+            self.root.after(0, lambda: self._set_busy(True))
+            try:
+                worker()
+            finally:
+                self.root.after(0, lambda: self._set_busy(False))
+
+        threading.Thread(target=run_worker, daemon=True).start()
 
     def live_optimize(self):
         games = self.get_selected_games()
@@ -540,7 +609,14 @@ class WinOptApp:
                 self.root.after(0, lambda: messagebox.showerror(
                     "IA", "Falha ao baixar o modelo. Verifique sua conexao."))
 
-        threading.Thread(target=worker, daemon=True).start()
+        def run_worker():
+            self.root.after(0, lambda: self._set_busy(True))
+            try:
+                worker()
+            finally:
+                self.root.after(0, lambda: self._set_busy(False))
+
+        threading.Thread(target=run_worker, daemon=True).start()
 
     def delete_ai(self):
         if not messagebox.askyesno("Apagar modelo de IA", "Remover o modelo de IA baixado?"):
