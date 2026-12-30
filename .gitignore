@@ -8,3 +8,6 @@ backups/
 .venv/
 .env
 *.lnk
+downloads/
+engines/
+layouts/

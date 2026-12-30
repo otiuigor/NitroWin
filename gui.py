@@ -1,494 +1,1012 @@
-"""Interface grafica (Tkinter) do NitroWin - otimizador Windows 10/11."""
+"""NitroWin - Otimizador Moderno para Windows 10 e 11 com Assistente IA."""
 
 import os
+import sys
 import threading
 import tkinter as tk
-from tkinter import messagebox, scrolledtext, filedialog, simpledialog
+from tkinter import messagebox, filedialog, simpledialog
+
+import customtkinter as ctk
 
 from winopt import hardware as hw
 from winopt import games as gm
-from winopt.tweaks import build_tweakbook
+from winopt.tweaks import build_tweakbook, get_system_tweaks
 from winopt import backup as bk
 from winopt.websearch import search
 from winopt import ai_advisor as ai
 from winopt import game_opt
+from winopt import overlay as ov_mod
+from winopt import tray as tray_mod
 
-# ---------- Paleta moderna (escura, jogos) ----------
-BG_ROOT   = "#0b0d14"
-BG_PANEL  = "#131722"
-BG_CARD   = "#181c2a"
-BG_CARD_H = "#1f2438"
-BG_INPUT  = "#0f121c"
-BORDER    = "#2a324a"
-TEXT_MAIN = "#e8ecf4"
-TEXT_MUT  = "#8b93a8"
-ACCENT    = "#00e5ff"   # ciano jogos
-ACCENT_D  = "#00b8d9"
-GREEN     = "#00ff88"   # sucesso/aplicar
-GREEN_D   = "#00cc6a"
-RED       = "#ff4d4d"
-RED_D     = "#e03e3e"
-PURPLE    = "#b366ff"
-YELLOW    = "#ffd166"
-
-FONT      = ("Segoe UI", 11)
-FONT_BOLD = ("Segoe UI", 11, "bold")
-FONT_H1   = ("Segoe UI", 17, "bold")
-FONT_H2   = ("Segoe UI", 13, "bold")
-FONT_MONO = ("Consolas", 9)
+# Paleta moderna (Dark Slate + Cyan/Emerald)
+C_BG = "#0b0f17"
+C_SIDEBAR = "#111827"
+C_CARD = "#161f30"
+C_CARD_ALT = "#1d283d"
+C_BORDER = "#263248"
+C_TEXT = "#f1f5f9"
+C_MUTED = "#94a3b8"
+C_ACCENT = "#06b6d4"       # Cyan
+C_ACCENT_H = "#0891b2"
+C_GREEN = "#10b981"        # Emerald
+C_GREEN_H = "#059669"
+C_AMBER = "#f59e0b"
+C_RED = "#ef4444"
+C_RED_H = "#dc2626"
+C_PURPLE = "#8b5cf6"
 
 
-class WinOptApp:
-    def __init__(self, root):
-        self.root = root
-        self.root.title("NitroWin - Otimizador Windows 10/11")
-        self.root.geometry("1100x760")
-        self.root.configure(bg=BG_ROOT)
-        self.root.minsize(980, 700)
+class NitroWinApp(ctk.CTk):
+    def __init__(self):
+        super().__init__()
+        ctk.set_appearance_mode("dark")
+        ctk.set_default_color_theme("dark-blue")
 
+        self.title("NitroWin — Otimizador Windows 10 & 11")
+        self.geometry("1180x760")
+        self.minsize(1020, 680)
+        self.configure(fg_color=C_BG)
+
+        # Estado
         self.hardware_info = None
         self.games = []
-        self.selected_games = []
+        self.selected_game_idx = None
         self.tweakbook = None
-        self.selected_level = "leve"
+        self.tweak_vars = {}
         self.win_backup_path = None
-        self.current_section = None
-        self.sections = {}
-        self.assistant = ai.RealtimeAssistant(on_log=self._assistant_log)
+        self.orphan_files = []
         self.assistant_running = False
+        self.log_visible = False
 
-        self.setup_styles()
-        self.create_layout()
-        self.show_section("jogos")
-        self._update_ai_status()
+        # Serviços
+        self.assistant = ai.RealtimeAssistant(
+            on_log=self._thread_log,
+            on_status=self._thread_assistant_status,
+        )
+        self.overlay = ov_mod.OptimizationOverlay(self)
+        self.tray = tray_mod.SystemTray("NitroWin — rodando em segundo plano")
+        self.tray.on_restore = lambda: self.after(0, self._restore_window)
+        self.tray.start()
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
 
-    def setup_styles(self):
-        style = ttk.Style()
-        try:
-            style.theme_use("clam")
-        except Exception:
-            pass
-        style.configure("TFrame", background=BG_ROOT)
-        style.configure("TLabel", background=BG_ROOT, foreground=TEXT_MAIN)
-        style.configure("TButton", background=BG_CARD, foreground=TEXT_MAIN,
-                        borderwidth=0, focusthickness=0, padding=8)
-        style.map("TButton", background=[("active", BG_CARD_H)])
+        # Layout principal
+        self.grid_columnconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=1)
 
-    def create_layout(self):
-        # Sidebar esquerda
-        self.sidebar = tk.Frame(self.root, bg=BG_SIDEBAR if False else BG_PANEL, width=210)
-        self.sidebar.pack(side="left", fill="y")
-        self.sidebar.pack_propagate(False)
+        self._build_sidebar()
+        self._build_main_area()
 
-        # Logo/titulo
-        logo = tk.Frame(self.sidebar, bg=BG_PANEL)
-        logo.pack(fill="x", padx=16, pady=(20, 10))
-        tk.Label(logo, text="NITRO WIN", bg=BG_PANEL, fg=ACCENT,
-                 font=("Segoe UI", 17, "bold")).pack(anchor="w")
-        tk.Label(logo, text="v0.0.4  Otimizador", bg=BG_PANEL, fg=TEXT_MUT,
-                 font=("Segoe UI", 9)).pack(anchor="w", pady=(2, 14))
+        self.show_page("overview")
+        self._refresh_ai_status()
+        self.bind("<Control-Shift-Z>", lambda _e: self.action_revert())
+        self.bind("<F9>", lambda _e: self.action_revert())
+        self.after(200, self._start_initial_scan)
+        self.after(2500, self._poll_live_ram)
 
-        self._nav_buttons = {}
+    # =========================================================================
+    # SIDEBAR & NAVEGAÇÃO
+    # =========================================================================
+    def _build_sidebar(self):
+        sb = ctk.CTkFrame(self, width=235, corner_radius=0, fg_color=C_SIDEBAR)
+        sb.grid(row=0, column=0, sticky="nsew")
+        sb.grid_propagate(False)
+
+        # Logo
+        logo_box = ctk.CTkFrame(sb, fg_color="transparent")
+        logo_box.pack(fill="x", padx=20, pady=(24, 6))
+        ctk.CTkLabel(
+            logo_box, text="NITRO", font=ctk.CTkFont("Segoe UI", 22, "bold"),
+            text_color=C_TEXT,
+        ).pack(side="left")
+        ctk.CTkLabel(
+            logo_box, text="WIN", font=ctk.CTkFont("Segoe UI", 22, "bold"),
+            text_color=C_ACCENT,
+        ).pack(side="left", padx=(4, 0))
+
+        self.os_badge = ctk.CTkLabel(
+            sb, text="Detectando Windows...", font=ctk.CTkFont("Segoe UI", 12),
+            text_color=C_MUTED, anchor="w",
+        )
+        self.os_badge.pack(fill="x", padx=20, pady=(0, 18))
+
+        # Botões de navegação
+        self.nav_buttons = {}
         nav_items = [
-            ("jogos", " Jogos"),
-            ("optimize", " Windows"),
-            ("ai", " IA"),
+            ("overview", "  Visão Geral"),
+            ("windows", "  Otimizar Windows"),
+            ("games", "  Jogos & Turbo"),
+            ("ai", "  Assistente IA & Limpeza"),
         ]
         for key, label in nav_items:
-            btn = tk.Button(self.sidebar, text=label, anchor="w", font=FONT_BOLD,
-                            bg=BG_PANEL, fg=TEXT_MUT, activebackground=ACCENT,
-                            activeforeground="#050505", relief="flat", bd=0,
-                            padx=18, pady=13, cursor="hand2",
-                            command=lambda k=key: self.show_section(k))
-            btn.pack(fill="x", pady=3)
-            self._nav_buttons[key] = btn
+            btn = ctk.CTkButton(
+                sb, text=label, anchor="w", height=42, corner_radius=10,
+                font=ctk.CTkFont("Segoe UI", 14, "bold"),
+                fg_color="transparent", hover_color=C_CARD_ALT, text_color=C_MUTED,
+                command=lambda k=key: self.show_page(k),
+            )
+            btn.pack(fill="x", padx=14, pady=4)
+            self.nav_buttons[key] = btn
 
-        # Separador e assistente no rodape da sidebar
-        sep = tk.Frame(self.sidebar, bg=BORDER, height=1)
-        sep.pack(fill="x", padx=16, pady=14)
-        self.assistant_btn = tk.Button(self.sidebar, text=" Assistente: OFF", anchor="w",
-                                       font=FONT_BOLD, bg=BG_PANEL, fg=TEXT_MUT,
-                                       activebackground=BG_CARD_H, activeforeground=TEXT_MAIN,
-                                       relief="flat", bd=0, padx=18, pady=10, cursor="hand2",
-                                       command=self.toggle_assistant)
-        self.assistant_btn.pack(fill="x", pady=(0, 4))
-        tk.Label(self.sidebar, text="Motor IA embutido", bg=BG_PANEL, fg=TEXT_MUT,
-                 font=("Segoe UI", 8)).pack(side="bottom", anchor="w", padx=16, pady=(0, 16))
+        # Espaçador
+        ctk.CTkFrame(sb, fg_color="transparent").pack(fill="both", expand=True)
 
-        # Area principal
-        self.main = tk.Frame(self.root, bg=BG_ROOT)
-        self.main.pack(side="left", fill="both", expand=True)
+        # Card de status do Assistente IA na sidebar
+        ai_box = ctk.CTkFrame(sb, fg_color=C_CARD, corner_radius=12, border_width=1, border_color=C_BORDER)
+        ai_box.pack(fill="x", padx=14, pady=(0, 12))
+        ctk.CTkLabel(
+            ai_box, text="ASSISTENTE IA", font=ctk.CTkFont("Segoe UI", 11, "bold"),
+            text_color=C_MUTED,
+        ).pack(anchor="w", padx=12, pady=(10, 2))
+        self.sb_ai_status = ctk.CTkLabel(
+            ai_box, text="Desligado", font=ctk.CTkFont("Segoe UI", 13, "bold"),
+            text_color=C_MUTED,
+        )
+        self.sb_ai_status.pack(anchor="w", padx=12, pady=(0, 8))
+        self.sb_ai_btn = ctk.CTkButton(
+            ai_box, text="Ativar Monitoramento", height=32, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 12, "bold"),
+            fg_color=C_ACCENT, hover_color=C_ACCENT_H, text_color="#041016",
+            command=self.toggle_assistant,
+        )
+        self.sb_ai_btn.pack(fill="x", padx=10, pady=(0, 10))
 
-        self.content = tk.Frame(self.main, bg=BG_ROOT)
-        self.content.pack(fill="both", expand=True, padx=18, pady=18)
+        # Botão sair
+        ctk.CTkButton(
+            sb, text="Encerrar NitroWin", height=34, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 12),
+            fg_color="transparent", hover_color="#2a1620", text_color=C_MUTED,
+            command=self.quit_app,
+        ).pack(fill="x", padx=14, pady=(0, 14))
 
-        # Log inferior fixo
-        log_frame = tk.Frame(self.main, bg=BG_ROOT)
-        log_frame.pack(fill="x", padx=18, pady=(0, 16))
-        tk.Label(log_frame, text="Log de atividade", bg=BG_ROOT, fg=TEXT_MUT,
-                 font=("Segoe UI", 9)).pack(anchor="w")
-        self.text = scrolledtext.ScrolledText(log_frame, height=8, bg=BG_INPUT, fg=TEXT_MAIN,
-                                            insertbackground=ACCENT, font=FONT_MONO,
-                                            relief="flat", borderwidth=1, highlightthickness=0,
-                                            highlightbackground=BORDER)
-        self.text.pack(fill="x", pady=(4, 0))
+    def _build_main_area(self):
+        self.main_wrap = ctk.CTkFrame(self, fg_color=C_BG, corner_radius=0)
+        self.main_wrap.grid(row=0, column=1, sticky="nsew")
+        self.main_wrap.grid_rowconfigure(0, weight=1)
+        self.main_wrap.grid_columnconfigure(0, weight=1)
 
-        self._build_jogos()
-        self._build_windows()
-        self._build_ai()
+        self.page_container = ctk.CTkFrame(self.main_wrap, fg_color=C_BG, corner_radius=0)
+        self.page_container.grid(row=0, column=0, sticky="nsew", padx=24, pady=(20, 8))
 
-    def show_section(self, key):
-        for k, f in self.sections.items():
-            f.pack_forget()
-        self.sections[key].pack(fill="both", expand=True)
-        self.current_section = key
-        for k, btn in self._nav_buttons.items():
-            active = (k == key)
-            btn.configure(bg=ACCENT_D if active else BG_PANEL,
-                          fg="#050505" if active else TEXT_MUT)
+        self.pages = {}
+        self._build_page_overview()
+        self._build_page_windows()
+        self._build_page_games()
+        self._build_page_ai()
+
+        # Barra de progresso (oculta quando ocioso)
+        self.busy_bar = ctk.CTkProgressBar(self.main_wrap, mode="indeterminate", height=4, progress_color=C_ACCENT)
+
+        # Rodapé de atividade + log expansível
+        footer = ctk.CTkFrame(self.main_wrap, fg_color=C_SIDEBAR, height=40, corner_radius=0)
+        footer.grid(row=2, column=0, sticky="ew")
+        self.log_toggle_btn = ctk.CTkButton(
+            footer, text="Atividade ▴", width=110, height=28, corner_radius=6,
+            fg_color=C_CARD, hover_color=C_CARD_ALT, text_color=C_TEXT,
+            font=ctk.CTkFont("Segoe UI", 12, "bold"), command=self._toggle_log,
+        )
+        self.log_toggle_btn.pack(side="left", padx=14, pady=6)
+        self.last_log_lbl = ctk.CTkLabel(
+            footer, text="Pronto. Todas as otimizações são 100% reversíveis.",
+            font=ctk.CTkFont("Segoe UI", 12), text_color=C_MUTED, anchor="w",
+        )
+        self.last_log_lbl.pack(side="left", fill="x", expand=True, padx=(4, 14))
+
+        self.log_box = ctk.CTkTextbox(
+            self.main_wrap, height=130, fg_color="#070a10", text_color="#cbd5e1",
+            font=ctk.CTkFont("Consolas", 12), corner_radius=0,
+        )
+
+    def show_page(self, key):
+        for k, frame in self.pages.items():
+            frame.pack_forget()
+        self.pages[key].pack(fill="both", expand=True)
+        for k, btn in self.nav_buttons.items():
+            if k == key:
+                btn.configure(fg_color=C_CARD_ALT, text_color=C_ACCENT)
+            else:
+                btn.configure(fg_color="transparent", text_color=C_MUTED)
+
+    def _toggle_log(self):
+        if self.log_visible:
+            self.log_box.grid_forget()
+            self.log_toggle_btn.configure(text="Atividade ▴")
+            self.log_visible = False
+        else:
+            self.log_box.grid(row=1, column=0, sticky="ew")
+            self.log_toggle_btn.configure(text="Atividade ▾")
+            self.log_visible = True
 
     def log(self, msg):
-        self.text.insert("end", msg + "\n")
-        self.text.see("end")
+        if not msg:
+            return
+        self.log_box.insert("end", msg + "\n")
+        self.log_box.see("end")
+        first = msg.splitlines()[0][:110]
+        self.last_log_lbl.configure(text=first)
 
-    def _assistant_log(self, msg):
-        self.root.after(0, lambda m=msg: self.log(m))
+    def _thread_log(self, msg):
+        self.after(0, lambda m=msg: self.log(m))
 
-    def _update_ai_status(self):
-        if ai.has_llm():
-            self.ai_status.config(text="IA: pronta (modelo baixado)", fg=GREEN)
-            self.download_btn.config(state="disabled", bg="#333a4a", fg=TEXT_MUT)
-            self.delete_btn.config(state="normal")
+    def _set_busy(self, busy):
+        if busy:
+            self.busy_bar.grid(row=1, column=0, sticky="ew", padx=24, pady=(0, 4))
+            self.busy_bar.start()
         else:
-            self.ai_status.config(text="IA: modelo nao baixado", fg=YELLOW)
-            self.download_btn.config(state="normal", bg=PURPLE, fg="#fff")
-            self.delete_btn.config(state="disabled")
+            self.busy_bar.stop()
+            self.busy_bar.grid_forget()
 
-    def _card(self, parent, title=None):
-        f = tk.Frame(parent, bg=BG_CARD, highlightbackground=BORDER, highlightthickness=1)
-        if title:
-            h = tk.Frame(f, bg=BG_CARD)
-            h.pack(fill="x", padx=14, pady=(12, 6))
-            tk.Label(h, text=title, bg=BG_CARD, fg=TEXT_MAIN, font=FONT_H2).pack(anchor="w")
-        return f
+    def _run_async(self, func):
+        def worker():
+            self.after(0, lambda: self._set_busy(True))
+            try:
+                func()
+            finally:
+                self.after(0, lambda: self._set_busy(False))
+        threading.Thread(target=worker, daemon=True).start()
 
-    def _section_frame(self, key):
-        f = tk.Frame(self.content, bg=BG_ROOT)
-        self.sections[key] = f
-        return f
+    # =========================================================================
+    # PÁGINA 1: VISÃO GERAL
+    # =========================================================================
+    def _build_page_overview(self):
+        p = ctk.CTkScrollableFrame(self.page_container, fg_color="transparent")
+        self.pages["overview"] = p
 
-    # ---------- Jogos ----------
-    def _build_jogos(self):
-        f = self._section_frame("jogos")
-        tk.Label(f, text="Jogos", bg=BG_ROOT, fg=TEXT_MAIN, font=FONT_H1).pack(anchor="w", pady=(0, 4))
-        tk.Label(f, text="Escolha um jogo e otimize-o com IA (pesquisa, tela, FPS/fluidez).",
-                 bg=BG_ROOT, fg=TEXT_MUT, font=FONT).pack(anchor="w", pady=(0, 12))
+        # Cabeçalho
+        ctk.CTkLabel(
+            p, text="Visão Geral do Sistema", font=ctk.CTkFont("Segoe UI", 24, "bold"),
+            text_color=C_TEXT,
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            p, text="Acompanhe seu hardware em tempo real e otimize o Windows 10/11 com segurança.",
+            font=ctk.CTkFont("Segoe UI", 13), text_color=C_MUTED,
+        ).pack(anchor="w", pady=(2, 16))
 
-        # Card lista
-        card = self._card(f, "Jogos detectados")
-        card.pack(fill="both", expand=True, pady=(0, 10))
-        list_wrap = tk.Frame(card, bg=BG_CARD)
-        list_wrap.pack(fill="both", expand=True, padx=14, pady=(0, 10))
-        self.games_list = tk.Listbox(list_wrap, height=11, bg=BG_INPUT, fg=TEXT_MAIN,
-                                     selectbackground=ACCENT, selectforeground="#050505",
-                                     relief="flat", borderwidth=0, font=FONT_MONO,
-                                     highlightthickness=0, activestyle="none")
-        self.games_list.pack(side="left", fill="both", expand=True)
-        sb = tk.Scrollbar(list_wrap, command=self.games_list.yview, bg=BG_CARD, troughcolor=BG_CARD,
-                          highlightthickness=0)
-        sb.pack(side="left", fill="y")
-        self.games_list.config(yscrollcommand=sb.set)
+        # Grid de 3 cards de hardware
+        cards = ctk.CTkFrame(p, fg_color="transparent")
+        cards.pack(fill="x", pady=(0, 14))
+        for i in range(3):
+            cards.grid_columnconfigure(i, weight=1, uniform="hw")
 
-        # Acoes jogos
-        acts = tk.Frame(card, bg=BG_CARD)
-        acts.pack(fill="x", padx=14, pady=(0, 12))
-        tk.Button(acts, text="Detectar jogos", bg=ACCENT_D, fg="#fff", relief="flat",
-                  padx=14, pady=9, font=FONT_BOLD, command=self.detect_games).pack(side="left", padx=(0, 8))
-        tk.Button(acts, text="Adicionar manualmente", bg=BG_CARD_H, fg=TEXT_MAIN,
-                  relief="flat", padx=14, pady=9, font=FONT_BOLD,
-                  command=self.add_game_manual).pack(side="left", padx=(0, 8))
-        tk.Button(acts, text="Remover selecionado", bg=RED_D, fg="#fff", relief="flat",
-                  padx=14, pady=9, font=FONT_BOLD, command=self.remove_game).pack(side="left")
-        self._jk_actions = acts
+        # Card CPU
+        c_cpu = self._make_card(cards)
+        c_cpu.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        ctk.CTkLabel(c_cpu, text="PROCESSADOR", font=ctk.CTkFont("Segoe UI", 11, "bold"), text_color=C_MUTED).pack(anchor="w", padx=16, pady=(14, 4))
+        self.ov_cpu_name = ctk.CTkLabel(c_cpu, text="Escaneando...", font=ctk.CTkFont("Segoe UI", 14, "bold"), text_color=C_TEXT, wraplength=240, justify="left")
+        self.ov_cpu_name.pack(anchor="w", padx=16)
+        self.ov_cpu_sub = ctk.CTkLabel(c_cpu, text="—", font=ctk.CTkFont("Segoe UI", 12), text_color=C_ACCENT)
+        self.ov_cpu_sub.pack(anchor="w", padx=16, pady=(2, 14))
 
-        # Botao otimizar jogo (IA) destacado
-        opt = tk.Frame(card, bg=BG_CARD)
-        opt.pack(fill="x", padx=14, pady=(0, 12))
-        tk.Button(opt, text="Otimizar jogo selecionado (IA)", bg=GREEN, fg="#050505",
-                  relief="flat", padx=18, pady=12, font=("Segoe UI", 13, "bold"),
-                  command=self.ai_optimize_game).pack(side="left", padx=(0, 8))
-        tk.Button(opt, text="Otimizar e iniciar (ao vivo)", bg=ACCENT, fg="#fff",
-                  relief="flat", padx=18, pady=12, font=("Segoe UI", 11, "bold"),
-                  command=self.live_optimize).pack(side="left")
+        # Card RAM (ao vivo)
+        c_ram = self._make_card(cards)
+        c_ram.grid(row=0, column=1, sticky="nsew", padx=5)
+        ctk.CTkLabel(c_ram, text="MEMÓRIA RAM (AO VIVO)", font=ctk.CTkFont("Segoe UI", 11, "bold"), text_color=C_MUTED).pack(anchor="w", padx=16, pady=(14, 4))
+        self.ov_ram_val = ctk.CTkLabel(c_ram, text="—", font=ctk.CTkFont("Segoe UI", 14, "bold"), text_color=C_TEXT)
+        self.ov_ram_val.pack(anchor="w", padx=16)
+        self.ov_ram_bar = ctk.CTkProgressBar(c_ram, height=8, progress_color=C_GREEN)
+        self.ov_ram_bar.set(0)
+        self.ov_ram_bar.pack(fill="x", padx=16, pady=(8, 4))
+        self.ov_ram_sub = ctk.CTkLabel(c_ram, text="Monitoramento ativo", font=ctk.CTkFont("Segoe UI", 11), text_color=C_MUTED)
+        self.ov_ram_sub.pack(anchor="w", padx=16, pady=(0, 12))
 
-    # ---------- Windows ----------
-    def _build_windows(self):
-        f = self._section_frame("optimize")
-        tk.Label(f, text="Otimizacao Windows", bg=BG_ROOT, fg=TEXT_MAIN, font=FONT_H1).pack(anchor="w", pady=(0, 4))
-        tk.Label(f, text="Ajustes de sistema Windows 10/11 conforme hardware. Totalmente reversivel.",
-                 bg=BG_ROOT, fg=TEXT_MUT, font=FONT).pack(anchor="w", pady=(0, 12))
+        # Card GPU
+        c_gpu = self._make_card(cards)
+        c_gpu.grid(row=0, column=2, sticky="nsew", padx=(10, 0))
+        ctk.CTkLabel(c_gpu, text="PLACA DE VÍDEO", font=ctk.CTkFont("Segoe UI", 11, "bold"), text_color=C_MUTED).pack(anchor="w", padx=16, pady=(14, 4))
+        self.ov_gpu_name = ctk.CTkLabel(c_gpu, text="Escaneando...", font=ctk.CTkFont("Segoe UI", 14, "bold"), text_color=C_TEXT, wraplength=240, justify="left")
+        self.ov_gpu_name.pack(anchor="w", padx=16)
+        self.ov_os_sub = ctk.CTkLabel(c_gpu, text="—", font=ctk.CTkFont("Segoe UI", 12), text_color=C_MUTED)
+        self.ov_os_sub.pack(anchor="w", padx=16, pady=(2, 14))
 
-        # Nivel
-        card = self._card(f, "Nivel de otimizacao (Windows)")
-        card.pack(fill="x", pady=(0, 10))
-        lvl = tk.Frame(card, bg=BG_CARD)
-        lvl.pack(fill="x", padx=14, pady=(0, 12))
-        self.level_var = tk.StringVar(value="leve")
-        for lv, desc in (("leve", "Leve - desativa transparencia + limpa inicializadores"),
-                         ("equilibrado", "Equilibrado - + desativa fullscreen optimizations dos jogos"),
-                         ("avancado", "Avancado - + prioridade alta nos processos dos jogos")):
-            rb = tk.Radiobutton(lvl, text=desc, variable=self.level_var, value=lv,
-                                bg=BG_CARD, fg=TEXT_MAIN, selectcolor=BG_INPUT,
-                                activebackground=BG_CARD, activeforeground=TEXT_MAIN,
-                                font=FONT)
-            rb.pack(anchor="w", pady=3)
+        # Card Ações Rápidas
+        quick = self._make_card(p)
+        quick.pack(fill="x", pady=(0, 14))
+        ctk.CTkLabel(
+            quick, text="Ações Rápidas", font=ctk.CTkFont("Segoe UI", 16, "bold"), text_color=C_TEXT,
+        ).pack(anchor="w", padx=18, pady=(14, 4))
+        ctk.CTkLabel(
+            quick,
+            text="Use os atalhos abaixo para liberar memória agora ou abrir a lista completa de ajustes do Windows 10/11.",
+            font=ctk.CTkFont("Segoe UI", 12), text_color=C_MUTED,
+        ).pack(anchor="w", padx=18, pady=(0, 12))
 
-        # Acoes
-        card2 = self._card(f, "Acoes (somente Windows)")
-        card2.pack(fill="x", pady=(0, 10))
-        acts = tk.Frame(card2, bg=BG_CARD)
-        acts.pack(fill="x", padx=14, pady=(0, 12))
-        tk.Button(acts, text="Aplicar otimizacao Windows", bg=GREEN, fg="#050505",
-                  relief="flat", padx=18, pady=12, font=("Segoe UI", 12, "bold"),
-                  command=self.apply_optimization).pack(side="left", padx=(0, 10))
-        tk.Button(acts, text="Revertar alteracoes", bg=RED_D, fg="#fff", relief="flat",
-                  padx=18, pady=12, font=("Segoe UI", 11, "bold"), command=self.revert).pack(side="left")
+        qbtns = ctk.CTkFrame(quick, fg_color="transparent")
+        qbtns.pack(fill="x", padx=18, pady=(0, 16))
+        ctk.CTkButton(
+            qbtns, text="Liberar RAM Agora", height=40, corner_radius=10,
+            font=ctk.CTkFont("Segoe UI", 13, "bold"),
+            fg_color=C_GREEN, hover_color=C_GREEN_H, text_color="#04120d",
+            command=self.action_trim_ram_now,
+        ).pack(side="left", padx=(0, 10))
+        ctk.CTkButton(
+            qbtns, text="Otimizar Windows 10/11", height=40, corner_radius=10,
+            font=ctk.CTkFont("Segoe UI", 13, "bold"),
+            fg_color=C_ACCENT, hover_color=C_ACCENT_H, text_color="#041016",
+            command=lambda: self.show_page("windows"),
+        ).pack(side="left", padx=(0, 10))
+        ctk.CTkButton(
+            qbtns, text="Reescanear Hardware", height=40, corner_radius=10,
+            font=ctk.CTkFont("Segoe UI", 13, "bold"),
+            fg_color=C_CARD_ALT, hover_color=C_BORDER, text_color=C_TEXT,
+            command=lambda: self._run_async(self._scan_hardware_worker),
+        ).pack(side="left", padx=(0, 10))
+        ctk.CTkButton(
+            qbtns, text="Reverter Tudo (F9)", height=40, corner_radius=10,
+            font=ctk.CTkFont("Segoe UI", 13, "bold"),
+            fg_color=C_RED, hover_color=C_RED_H, text_color="#ffffff",
+            command=self.action_revert,
+        ).pack(side="left")
 
-    # ---------- IA ----------
-    def _build_ai(self):
-        f = self._section_frame("ai")
-        tk.Label(f, text="IA & Pesquisa", bg=BG_ROOT, fg=TEXT_MAIN, font=FONT_H1).pack(anchor="w", pady=(0, 4))
-        tk.Label(f, text="Recomendacoes inteligentes com base no hardware e na internet.",
-                 bg=BG_ROOT, fg=TEXT_MUT, font=FONT).pack(anchor="w", pady=(0, 12))
+        # Card Explicativo (Como o NitroWin funciona)
+        info = self._make_card(p)
+        info.pack(fill="x")
+        ctk.CTkLabel(
+            info, text="Como o NitroWin melhora seu PC", font=ctk.CTkFont("Segoe UI", 16, "bold"), text_color=C_TEXT,
+        ).pack(anchor="w", padx=18, pady=(14, 8))
+        tips = [
+            ("1. Otimização Completa do Windows 10 e 11",
+             "Ajusta transparências, animações, Modo de Jogo, Game DVR, plano de energia, MMCSS e HAGS — tudo documentado e 100% reversível."),
+            ("2. Assistente IA Ativo em Segundo Plano",
+             "Quando ligado, monitora continuamente a RAM e detecta quando um jogo abre, elevando a prioridade da CPU e descarregando memória de apps ociosos."),
+            ("3. Backup Seguro e Instantâneo",
+             "Antes de alterar qualquer chave do sistema, o NitroWin salva o estado anterior para você poder reverter com um clique."),
+        ]
+        for title, desc in tips:
+            ctk.CTkLabel(info, text=title, font=ctk.CTkFont("Segoe UI", 13, "bold"), text_color=C_ACCENT).pack(anchor="w", padx=18, pady=(4, 0))
+            ctk.CTkLabel(info, text=desc, font=ctk.CTkFont("Segoe UI", 12), text_color=C_MUTED, wraplength=820, justify="left").pack(anchor="w", padx=18, pady=(0, 6))
+        ctk.CTkFrame(info, height=8, fg_color="transparent").pack()
 
-        card = self._card(f, "Modelo de IA (local, opcional)")
-        card.pack(fill="x", pady=6)
-        self.ai_status = tk.Label(card, text="Motor: embutido (llama.cpp). Modelo: verificando...",
-                                  bg=BG_CARD, fg=TEXT_MUT, font=FONT)
-        self.ai_status.pack(anchor="w", padx=14, pady=(0, 8))
-        btns = tk.Frame(card, bg=BG_CARD)
-        btns.pack(fill="x", padx=14, pady=(0, 10))
-        self.download_btn = tk.Button(btns, text="Baixar modelo de IA (~490 MB)", bg=PURPLE,
-                                      fg="#fff", relief="flat", padx=14, pady=9, font=FONT_BOLD,
-                                      command=self.download_ai)
-        self.download_btn.pack(side="left", padx=(0, 8))
-        self.delete_btn = tk.Button(btns, text="Apagar modelo de IA", bg=RED_D, fg="#fff",
-                                    relief="flat", padx=14, pady=9, font=FONT_BOLD,
-                                    command=self.delete_ai)
-        self.delete_btn.pack(side="left")
+    # =========================================================================
+    # PÁGINA 2: OTIMIZAR WINDOWS 10 & 11
+    # =========================================================================
+    def _build_page_windows(self):
+        p = ctk.CTkFrame(self.page_container, fg_color="transparent")
+        self.pages["windows"] = p
 
-        card2 = self._card(f, "Gerar recomendacao IA")
-        card2.pack(fill="x", pady=6)
-        tk.Button(card2, text="Gerar recomendacao IA", bg=ACCENT_STRONG, fg="#fff",
-                  relief="flat", padx=18, pady=11, font=("Segoe UI", 12, "bold"),
-                  command=self.ai_recommend).pack(anchor="w", padx=14, pady=(0, 10))
+        # Cabeçalho + Botões de Ação
+        top = ctk.CTkFrame(p, fg_color="transparent")
+        top.pack(fill="x", pady=(0, 10))
+        left = ctk.CTkFrame(top, fg_color="transparent")
+        left.pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(left, text="Otimização do Windows 10 & 11", font=ctk.CTkFont("Segoe UI", 24, "bold"), text_color=C_TEXT).pack(anchor="w")
+        ctk.CTkLabel(left, text="Escolha um perfil pronto ou marque exatamente quais ajustes deseja aplicar.", font=ctk.CTkFont("Segoe UI", 13), text_color=C_MUTED).pack(anchor="w")
 
-    # ---------- Acoes ----------
-    def scan_hardware(self):
-        self.hardware_info = hw.scan()
-        self.hw_label.config(text=self._hw_text(self.hardware_info), fg=TEXT_MAIN)
-        self.hw_detail.config(text=self._hw_text(self.hardware_info), fg=TEXT_MAIN)
-        self.log("Hardware: " + str(self.hardware_info))
+        right = ctk.CTkFrame(top, fg_color="transparent")
+        right.pack(side="right")
+        ctk.CTkButton(
+            right, text="Aplicar Selecionados", height=38, corner_radius=10,
+            font=ctk.CTkFont("Segoe UI", 13, "bold"),
+            fg_color=C_GREEN, hover_color=C_GREEN_H, text_color="#04120d",
+            command=self.action_apply_windows,
+        ).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(
+            right, text="Reverter Tudo", height=38, corner_radius=10,
+            font=ctk.CTkFont("Segoe UI", 13, "bold"),
+            fg_color=C_RED, hover_color=C_RED_H, text_color="#ffffff",
+            command=self.action_revert,
+        ).pack(side="left")
 
-    def _hw_text(self, h):
-        return ("CPU: " + str(h["cpu_cores"]) + " nucleos / " + str(h["cpu_threads"]) + " threads\n"
-                "RAM: " + str(h["ram_total_gb"]) + " GB (livre " + str(h["ram_free_gb"]) + " GB)\n"
-                "GPU: " + (", ".join(h["gpus"]) if h["gpus"] else "nao detectada"))
+        # Seletor de Perfis
+        prof_card = self._make_card(p)
+        prof_card.pack(fill="x", pady=(0, 12))
+        self.level_var = ctk.StringVar(value="equilibrado")
+        seg_row = ctk.CTkFrame(prof_card, fg_color="transparent")
+        seg_row.pack(fill="x", padx=16, pady=12)
+        ctk.CTkLabel(seg_row, text="Perfil rápido:", font=ctk.CTkFont("Segoe UI", 13, "bold"), text_color=C_TEXT).pack(side="left", padx=(0, 12))
+        self.profile_seg = ctk.CTkSegmentedButton(
+            seg_row,
+            values=["Leve", "Equilibrado (Gamer)", "Avançado (Máximo)"],
+            command=self._on_profile_change,
+            selected_color=C_ACCENT, selected_hover_color=C_ACCENT_H,
+            font=ctk.CTkFont("Segoe UI", 13, "bold"),
+        )
+        self.profile_seg.set("Equilibrado (Gamer)")
+        self.profile_seg.pack(side="left")
+        self.profile_desc = ctk.CTkLabel(
+            seg_row, text="Ideal para jogos: ativa Modo de Jogo, desativa Game DVR e ativa Alto Desempenho.",
+            font=ctk.CTkFont("Segoe UI", 12), text_color=C_MUTED,
+        )
+        self.profile_desc.pack(side="left", padx=14)
 
-    def detect_games(self):
-        self.games = gm.detect_games()
-        self.games_list.delete(0, tk.END)
+        # Lista rolável de otimizações com explicações individuais
+        scroll = ctk.CTkScrollableFrame(p, fg_color="transparent")
+        scroll.pack(fill="both", expand=True)
+
+        self.all_tweaks = get_system_tweaks()
+        self.tweak_vars = {}
+        for tw in self.all_tweaks:
+            row = self._make_card(scroll)
+            row.pack(fill="x", pady=5)
+
+            var = ctk.BooleanVar(value=(tw.level in ("leve", "equilibrado")))
+            self.tweak_vars[tw.id] = var
+
+            head = ctk.CTkFrame(row, fg_color="transparent")
+            head.pack(fill="x", padx=14, pady=(10, 2))
+
+            sw = ctk.CTkSwitch(
+                head, text=tw.name, variable=var,
+                font=ctk.CTkFont("Segoe UI", 14, "bold"), text_color=C_TEXT,
+                progress_color=C_ACCENT,
+            )
+            sw.pack(side="left")
+
+            # Badges
+            imp_color = C_GREEN if tw.impact == "Alto" else C_AMBER if tw.impact == "Médio" else C_MUTED
+            ctk.CTkLabel(
+                head, text=f"Impacto: {tw.impact}", font=ctk.CTkFont("Segoe UI", 11, "bold"),
+                text_color=imp_color, fg_color=C_CARD_ALT, corner_radius=6, padx=8, pady=2,
+            ).pack(side="right", padx=(6, 0))
+            ctk.CTkLabel(
+                head, text=tw.category, font=ctk.CTkFont("Segoe UI", 11),
+                text_color=C_MUTED, fg_color=C_CARD_ALT, corner_radius=6, padx=8, pady=2,
+            ).pack(side="right", padx=(6, 0))
+            if tw.requires_admin:
+                ctk.CTkLabel(
+                    head, text="Requer Admin", font=ctk.CTkFont("Segoe UI", 11, "bold"),
+                    text_color=C_AMBER, fg_color="#2d2212", corner_radius=6, padx=8, pady=2,
+                ).pack(side="right")
+
+            ctk.CTkLabel(
+                row, text=tw.description, font=ctk.CTkFont("Segoe UI", 12),
+                text_color=C_MUTED, justify="left", wraplength=800,
+            ).pack(anchor="w", padx=56, pady=(0, 10))
+
+    def _on_profile_change(self, choice):
+        if choice == "Leve":
+            lvl = "leve"
+            desc = "Ajustes visuais e de privacidade leves, sem mexer em energia ou drivers."
+            allowed = ("leve",)
+        elif choice.startswith("Equilibrado"):
+            lvl = "equilibrado"
+            desc = "Ideal para jogos: ativa Modo de Jogo, desativa Game DVR e ativa Alto Desempenho."
+            allowed = ("leve", "equilibrado")
+        else:
+            lvl = "avancado"
+            desc = "Desempenho máximo: inclui MMCSS, rede sem throttling, HAGS e mira 1:1."
+            allowed = ("leve", "equilibrado", "avancado")
+        self.level_var.set(lvl)
+        self.profile_desc.configure(text=desc)
+        for tw in self.all_tweaks:
+            self.tweak_vars[tw.id].set(tw.level in allowed)
+
+    # =========================================================================
+    # PÁGINA 3: JOGOS & TURBO
+    # =========================================================================
+    def _build_page_games(self):
+        p = ctk.CTkFrame(self.page_container, fg_color="transparent")
+        self.pages["games"] = p
+
+        ctk.CTkLabel(p, text="Central de Jogos & Turbo", font=ctk.CTkFont("Segoe UI", 24, "bold"), text_color=C_TEXT).pack(anchor="w")
+        ctk.CTkLabel(p, text="Detecta jogos da Steam, Epic, GOG e launchers para aplicar prioridade de CPU e otimizações.", font=ctk.CTkFont("Segoe UI", 13), text_color=C_MUTED).pack(anchor="w", pady=(2, 14))
+
+        body = ctk.CTkFrame(p, fg_color="transparent")
+        body.pack(fill="both", expand=True)
+        body.grid_columnconfigure(0, weight=3)
+        body.grid_columnconfigure(1, weight=2)
+        body.grid_rowconfigure(0, weight=1)
+
+        # Lista de jogos
+        lib = self._make_card(body)
+        lib.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
+        ltop = ctk.CTkFrame(lib, fg_color="transparent")
+        ltop.pack(fill="x", padx=16, pady=(14, 8))
+        self.games_count_lbl = ctk.CTkLabel(ltop, text="Biblioteca (0)", font=ctk.CTkFont("Segoe UI", 16, "bold"), text_color=C_TEXT)
+        self.games_count_lbl.pack(side="left")
+        ctk.CTkButton(
+            ltop, text="Detectar Jogos", height=32, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 12, "bold"),
+            fg_color=C_ACCENT, hover_color=C_ACCENT_H, text_color="#041016",
+            command=lambda: self._run_async(self._detect_games_worker),
+        ).pack(side="right")
+        ctk.CTkButton(
+            ltop, text="+ Pasta", width=80, height=32, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 12, "bold"),
+            fg_color=C_CARD_ALT, hover_color=C_BORDER, text_color=C_TEXT,
+            command=self.action_add_game_manual,
+        ).pack(side="right", padx=6)
+
+        list_wrap = ctk.CTkFrame(lib, fg_color="#0e1420", corner_radius=8)
+        list_wrap.pack(fill="both", expand=True, padx=16, pady=(4, 16))
+        self.games_listbox = tk.Listbox(
+            list_wrap, bg="#0e1420", fg=C_TEXT, relief="flat", bd=0,
+            font=("Segoe UI", 11), highlightthickness=0,
+            selectbackground=C_ACCENT_H, selectforeground="#ffffff",
+            activestyle="none", exportselection=False,
+        )
+        self.games_listbox.pack(fill="both", expand=True, padx=10, pady=10)
+        self.games_listbox.bind("<<ListboxSelect>>", self._on_game_select)
+
+        # Painel de ações do jogo selecionado
+        side = self._make_card(body)
+        side.grid(row=0, column=1, sticky="nsew")
+        ctk.CTkLabel(side, text="Jogo Selecionado", font=ctk.CTkFont("Segoe UI", 16, "bold"), text_color=C_TEXT).pack(anchor="w", padx=18, pady=(16, 4))
+        self.sel_game_lbl = ctk.CTkLabel(side, text="Nenhum jogo selecionado", font=ctk.CTkFont("Segoe UI", 14, "bold"), text_color=C_ACCENT, wraplength=280, justify="left")
+        self.sel_game_lbl.pack(anchor="w", padx=18, pady=(0, 4))
+        self.sel_game_path = ctk.CTkLabel(side, text="Clique em 'Detectar Jogos' ou adicione uma pasta.", font=ctk.CTkFont("Segoe UI", 11), text_color=C_MUTED, wraplength=280, justify="left")
+        self.sel_game_path.pack(anchor="w", padx=18, pady=(0, 16))
+
+        self.btn_launch_opt = ctk.CTkButton(
+            side, text="Otimizar e Iniciar Jogo", height=42, corner_radius=10,
+            font=ctk.CTkFont("Segoe UI", 13, "bold"),
+            fg_color=C_GREEN, hover_color=C_GREEN_H, text_color="#04120d",
+            state="disabled", command=self.action_live_optimize,
+        )
+        self.btn_launch_opt.pack(fill="x", padx=18, pady=(0, 4))
+        ctk.CTkLabel(side, text="Aplica os ajustes selecionados, limpa RAM e abre o jogo com prioridade ALTA na CPU.", font=ctk.CTkFont("Segoe UI", 11), text_color=C_MUTED, wraplength=280, justify="left").pack(anchor="w", padx=18, pady=(0, 14))
+
+        self.btn_ai_opt = ctk.CTkButton(
+            side, text="Analisar e Otimizar com IA", height=42, corner_radius=10,
+            font=ctk.CTkFont("Segoe UI", 13, "bold"),
+            fg_color=C_PURPLE, hover_color="#7c3aed", text_color="#ffffff",
+            state="disabled", command=self.action_ai_optimize_game,
+        )
+        self.btn_ai_opt.pack(fill="x", padx=18, pady=(0, 4))
+        ctk.CTkLabel(side, text="Busca guias de configuração na web para sua GPU e gera recomendações sob medida.", font=ctk.CTkFont("Segoe UI", 11), text_color=C_MUTED, wraplength=280, justify="left").pack(anchor="w", padx=18, pady=(0, 14))
+
+        self.btn_remove_game = ctk.CTkButton(
+            side, text="Remover da lista", height=32, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 12),
+            fg_color=C_CARD_ALT, hover_color="#3b1d28", text_color=C_MUTED,
+            state="disabled", command=self.action_remove_game,
+        )
+        self.btn_remove_game.pack(fill="x", padx=18, pady=(8, 16))
+
+    # =========================================================================
+    # PÁGINA 4: ASSISTENTE IA & LIMPEZA
+    # =========================================================================
+    def _build_page_ai(self):
+        p = ctk.CTkScrollableFrame(self.page_container, fg_color="transparent")
+        self.pages["ai"] = p
+
+        ctk.CTkLabel(p, text="Assistente IA & Limpeza do Windows", font=ctk.CTkFont("Segoe UI", 24, "bold"), text_color=C_TEXT).pack(anchor="w")
+        ctk.CTkLabel(p, text="Monitoramento inteligente em segundo plano, recomendações por IA local e limpeza de arquivos temporários.", font=ctk.CTkFont("Segoe UI", 13), text_color=C_MUTED).pack(anchor="w", pady=(2, 14))
+
+        # Card 1: Monitoramento Ativo com IA
+        mon = self._make_card(p)
+        mon.pack(fill="x", pady=(0, 12))
+        mtop = ctk.CTkFrame(mon, fg_color="transparent")
+        mtop.pack(fill="x", padx=18, pady=(14, 6))
+        ctk.CTkLabel(mtop, text="Monitoramento Ativo em Segundo Plano (Modo Turbo)", font=ctk.CTkFont("Segoe UI", 16, "bold"), text_color=C_TEXT).pack(side="left")
+        self.ai_page_switch = ctk.CTkSwitch(
+            mtop, text="Ativo", font=ctk.CTkFont("Segoe UI", 13, "bold"),
+            progress_color=C_GREEN, command=self.toggle_assistant,
+        )
+        self.ai_page_switch.pack(side="right")
+
+        ctk.CTkLabel(
+            mon,
+            text="Quando ativado, o NitroWin vigia o sistema em segundo plano: detecta automaticamente quando você abre um jogo, sobe a prioridade dele para ALTA na CPU e descarrega a RAM de programas ociosos sempre que a memória passar de 78%.",
+            font=ctk.CTkFont("Segoe UI", 12), text_color=C_MUTED, wraplength=820, justify="left",
+        ).pack(anchor="w", padx=18, pady=(0, 10))
+
+        self.mon_stats_lbl = ctk.CTkLabel(
+            mon, text="Status: Desligado  |  Jogo ativo: Nenhum  |  RAM liberada na sessão: 0 MB",
+            font=ctk.CTkFont("Consolas", 12), text_color=C_ACCENT,
+        )
+        self.mon_stats_lbl.pack(anchor="w", padx=18, pady=(0, 14))
+
+        # Card 2: IA Local (llama.cpp) + Recomendação
+        llm = self._make_card(p)
+        llm.pack(fill="x", pady=(0, 12))
+        ctk.CTkLabel(llm, text="Consultor de IA Local (llama.cpp)", font=ctk.CTkFont("Segoe UI", 16, "bold"), text_color=C_TEXT).pack(anchor="w", padx=18, pady=(14, 4))
+        self.ai_model_lbl = ctk.CTkLabel(llm, text="Verificando modelo local...", font=ctk.CTkFont("Segoe UI", 12), text_color=C_MUTED)
+        self.ai_model_lbl.pack(anchor="w", padx=18, pady=(0, 10))
+
+        lbtns = ctk.CTkFrame(llm, fg_color="transparent")
+        lbtns.pack(fill="x", padx=18, pady=(0, 10))
+        ctk.CTkButton(
+            lbtns, text="Gerar Recomendação para Meu PC", height=36, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 13, "bold"),
+            fg_color=C_ACCENT, hover_color=C_ACCENT_H, text_color="#041016",
+            command=lambda: self._run_async(self._ai_recommend_worker),
+        ).pack(side="left", padx=(0, 10))
+        self.btn_dl_ai = ctk.CTkButton(
+            lbtns, text="Baixar Modelo Local (~490 MB)", height=36, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 12, "bold"),
+            fg_color=C_PURPLE, hover_color="#7c3aed",
+            command=self.action_download_ai,
+        )
+        self.btn_dl_ai.pack(side="left", padx=(0, 8))
+        self.btn_del_ai = ctk.CTkButton(
+            lbtns, text="Apagar Modelo", height=36, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 12, "bold"),
+            fg_color=C_CARD_ALT, hover_color=C_RED_H, text_color=C_MUTED,
+            command=self.action_delete_ai,
+        )
+        self.btn_del_ai.pack(side="left")
+
+        self.ai_output = ctk.CTkTextbox(llm, height=130, fg_color="#0e1420", text_color=C_TEXT, font=ctk.CTkFont("Segoe UI", 12))
+        self.ai_output.pack(fill="x", padx=18, pady=(0, 14))
+        self.ai_output.insert("end", "Clique em 'Gerar Recomendação para Meu PC' para receber sugestões personalizadas de acordo com sua CPU, RAM, GPU e jogo selecionado.")
+
+        # Card 3: Limpeza de Arquivos Temporários
+        cln = self._make_card(p)
+        cln.pack(fill="x")
+        ctk.CTkLabel(cln, text="Limpeza de Arquivos Temporários e Órfãos", font=ctk.CTkFont("Segoe UI", 16, "bold"), text_color=C_TEXT).pack(anchor="w", padx=18, pady=(14, 4))
+        ctk.CTkLabel(
+            cln, text="Varre pastas temporárias do Windows e do usuário em busca de arquivos acumulados que não pertencem a programas instalados.",
+            font=ctk.CTkFont("Segoe UI", 12), text_color=C_MUTED, wraplength=820, justify="left",
+        ).pack(anchor="w", padx=18, pady=(0, 10))
+        cbtns = ctk.CTkFrame(cln, fg_color="transparent")
+        cbtns.pack(fill="x", padx=18, pady=(0, 14))
+        ctk.CTkButton(
+            cbtns, text="Procurar Arquivos Temporários", height=36, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 12, "bold"),
+            fg_color=C_CARD_ALT, hover_color=C_BORDER, text_color=C_TEXT,
+            command=lambda: self._run_async(self._find_orphans_worker),
+        ).pack(side="left", padx=(0, 10))
+        ctk.CTkButton(
+            cbtns, text="Limpar Arquivos Encontrados", height=36, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 12, "bold"),
+            fg_color=C_RED, hover_color=C_RED_H, text_color="#ffffff",
+            command=self.action_delete_orphans,
+        ).pack(side="left")
+
+    def _make_card(self, parent):
+        return ctk.CTkFrame(parent, fg_color=C_CARD, corner_radius=12, border_width=1, border_color=C_BORDER)
+
+    # =========================================================================
+    # AÇÕES & WORKERS
+    # =========================================================================
+    def _start_initial_scan(self):
+        self._run_async(self._scan_hardware_worker)
+
+    def _scan_hardware_worker(self):
+        info = hw.scan()
+        self.hardware_info = info
+        self.after(0, lambda: self._update_hardware_ui(info))
+
+    def _update_hardware_ui(self, h):
+        admin_txt = "Admin" if h.get("is_admin") else "Modo Padrão"
+        self.os_badge.configure(text=f"{h.get('os_name', 'Windows')}  •  {admin_txt}")
+        self.ov_cpu_name.configure(text=h.get("cpu_name", "Processador"))
+        self.ov_cpu_sub.configure(text=f"{h.get('cpu_cores')} núcleos físicos  •  {h.get('cpu_threads')} threads")
+        gpu = h["gpus"][0] if h.get("gpus") else "GPU integrada / não detectada"
+        self.ov_gpu_name.configure(text=gpu)
+        self.ov_os_sub.configure(text=h.get("os_full", "Windows 10/11"))
+        self._update_ram_ui(hw.get_ram_stats())
+        self.log(f"Hardware detectado: {ai.hardware_summary(h)}")
+
+    def _update_ram_ui(self, r):
+        pct = r["percent"]
+        self.ov_ram_val.configure(text=f"{r['used_gb']} / {r['total_gb']} GB ({pct}%)")
+        self.ov_ram_bar.set(pct / 100.0)
+        color = C_RED if pct >= 82 else C_AMBER if pct >= 68 else C_GREEN
+        self.ov_ram_bar.configure(progress_color=color)
+        self.ov_ram_sub.configure(text=f"{r['free_gb']} GB livres disponíveis agora")
+
+    def _poll_live_ram(self):
+        try:
+            self._update_ram_ui(hw.get_ram_stats())
+        except Exception:
+            pass
+        self.after(3000, self._poll_live_ram)
+
+    def action_trim_ram_now(self):
+        def worker():
+            self._thread_log("Liberando memória RAM de processos ociosos...")
+            freed = ai.trim_system_ram()
+            self._thread_log(f"Limpeza concluída! +{freed} MB de RAM liberados.")
+            self.after(0, lambda: self._update_ram_ui(hw.get_ram_stats()))
+        self._run_async(worker)
+
+    def action_apply_windows(self):
+        selected_ids = {tid for tid, var in self.tweak_vars.items() if var.get()}
+        if not selected_ids:
+            messagebox.showinfo("NitroWin", "Marque pelo menos uma otimização para aplicar.")
+            return
+        level = self.level_var.get()
+
+        def worker():
+            self.win_backup_path = bk.create_windows_backup()
+            self._thread_log(f"Backup seguro criado em: {self.win_backup_path}")
+            self.tweakbook = build_tweakbook(self.games)
+            applied, skipped = self.tweakbook.apply_level("avancado", selected_ids=selected_ids)
+            self._thread_log(f"Otimização concluída: {len(applied)} ajuste(s) aplicado(s).")
+            if skipped:
+                self._thread_log(f"Ignorados (execute como Admin para aplicar): {', '.join(skipped)}")
+            self.after(0, lambda: messagebox.showinfo(
+                "NitroWin",
+                f"{len(applied)} otimização(ões) aplicada(s) com sucesso!\n"
+                + (f"\n{len(skipped)} ajuste(s) exigem executar como Administrador." if skipped else ""),
+            ))
+        self._run_async(worker)
+
+    def action_revert(self):
+        def worker():
+            if self.tweakbook:
+                self.tweakbook.restore()
+                self._thread_log("Ajustes do NitroWin revertidos para o estado original.")
+            if self.win_backup_path and os.path.exists(self.win_backup_path):
+                bk.restore_windows(self.win_backup_path)
+                self._thread_log("Backup de registro restaurado.")
+            self.after(0, lambda: messagebox.showinfo("NitroWin", "Todas as alterações foram revertidas."))
+        self._run_async(worker)
+
+    def _detect_games_worker(self):
+        self._thread_log("Procurando jogos instalados (Steam, Epic, GOG, Launchers)...")
+        found = gm.detect_games()
+        self.games = found
+        self.assistant.set_games(found)
+        self.after(0, self._refresh_games_list)
+        self._thread_log(f"{len(found)} jogo(s) detectado(s).")
+
+    def _refresh_games_list(self):
+        self.games_listbox.delete(0, tk.END)
         for g in self.games:
-            self.games_list.insert(tk.END, g["name"])
-            self.log("Jogo detectado: " + g["name"] + " (" + g["install_dir"] + ")")
-        self.log(str(len(self.games)) + " jogos detectados.")
+            src = g.get("source", "")
+            label = f"{g['name']}  [{src}]" if src else g["name"]
+            self.games_listbox.insert(tk.END, label)
+        self.games_count_lbl.configure(text=f"Biblioteca ({len(self.games)})")
+        self._on_game_select()
 
-    def add_game_manual(self):
+    def _on_game_select(self, _event=None):
+        sel = self.games_listbox.curselection()
+        if not sel or sel[0] >= len(self.games):
+            self.selected_game_idx = None
+            self.sel_game_lbl.configure(text="Nenhum jogo selecionado")
+            self.sel_game_path.configure(text="Selecione um jogo na biblioteca ao lado.")
+            for b in (self.btn_launch_opt, self.btn_ai_opt, self.btn_remove_game):
+                b.configure(state="disabled")
+            return
+        idx = sel[0]
+        self.selected_game_idx = idx
+        g = self.games[idx]
+        self.sel_game_lbl.configure(text=g["name"])
+        self.sel_game_path.configure(text=g["install_dir"])
+        for b in (self.btn_launch_opt, self.btn_ai_opt, self.btn_remove_game):
+            b.configure(state="normal")
+
+    def action_add_game_manual(self):
         folder = filedialog.askdirectory(title="Selecione a pasta do jogo")
         if not folder:
             return
-        name = simpledialog.askstring("Nome do jogo", "Nome do jogo:",
-                                      initialvalue=os.path.basename(folder))
-        if not name:
-            name = os.path.basename(folder)
-        try:
-            exes = [f for f in os.listdir(folder) if f.lower().endswith(".exe")]
-        except OSError:
-            exes = []
-        game = {"name": name, "install_dir": folder, "exes": exes}
-        self.games.append(game)
-        self.games_list.insert(tk.END, name)
-        self.log("Jogo adicionado manualmente: " + name + " (" + folder + ") - "
-                 + str(len(exes)) + " executaveis.")
+        name = simpledialog.askstring("Nome do jogo", "Nome do jogo:", initialvalue=os.path.basename(folder)) or os.path.basename(folder)
+        exes = [f for f in os.listdir(folder) if f.lower().endswith(".exe")]
+        self.games.append({"name": name, "install_dir": folder, "exes": exes, "source": "Manual"})
+        self.assistant.set_games(self.games)
+        self._refresh_games_list()
+        self.log(f"Jogo adicionado: {name}")
 
-    def remove_game(self):
-        sel = self.games_list.curselection()
-        if not sel:
+    def action_remove_game(self):
+        if self.selected_game_idx is None:
             return
-        idx = sel[0]
-        name = self.games_list.get(idx)
-        del self.games[idx]
-        self.games_list.delete(idx)
-        self.log("Jogo removido: " + name)
+        name = self.games[self.selected_game_idx]["name"]
+        del self.games[self.selected_game_idx]
+        self.assistant.set_games(self.games)
+        self._refresh_games_list()
+        self.log(f"Jogo removido da lista: {name}")
 
-    def get_selected_games(self):
-        sel = self.games_list.curselection()
-        return [self.games[i] for i in sel if i < len(self.games)]
-
-    def apply_optimization(self):
-        self.win_backup_path = bk.create_windows_backup()
-        self.log("Backup do Windows criado: " + str(self.win_backup_path))
-        self.selected_games = self.get_selected_games()
-        level = self.level_var.get()
-        if level in ("equilibrado", "avancado"):
-            for g in self.selected_games:
-                backup_dir = bk.ensure_game_backup(g)
-                self.log("Backup do jogo criado: " + g["name"] + " -> " + backup_dir)
-        self.tweakbook = build_tweakbook(self.selected_games)
-        try:
-            self.tweakbook.apply_level(level)
-            self.log("Nivel aplicado: " + level)
-            messagebox.showinfo("NitroWin", "Otimizacao '" + level + "' aplicada com sucesso.")
-        except Exception as e:
-            self.log("Erro ao aplicar nivel: " + str(e))
-            messagebox.showerror("Erro", str(e))
-
-    def ai_recommend(self):
-        games = self.get_selected_games()
-        game = games[0] if games else None
-        self.log("Buscando guias na internet para o jogo selecionado...")
-        try:
-            results = search((game["name"] if game else "Windows") + " best settings optimization "
-                             + ((self.hardware_info or {}).get("gpus", [""])[0] if self.hardware_info else ""))
-            self.log(str(len(results)) + " resultados encontrados.")
-        except Exception as e:
-            results = []
-            self.log("Erro na busca: " + str(e))
-        rec = ai.recommend(self.hardware_info, game, results, on_log=self.log)
-        self.log(rec)
-
-    def ai_optimize_game(self):
-        games = self.get_selected_games()
-        if not games:
-            messagebox.showwarning("Aviso", "Selecione um jogo na lista.")
+    def action_live_optimize(self):
+        if self.selected_game_idx is None:
             return
-        game = games[0]
+        game = self.games[self.selected_game_idx]
         level = self.level_var.get()
-        if self.tweakbook is None:
-            self.tweakbook = build_tweakbook(self.selected_games if self.selected_games else [game])
-
-        timer_win = tk.Toplevel(self.root)
-        timer_win.title("Otimizando jogo com IA")
-        timer_win.geometry("380x190")
-        timer_win.configure(bg=BG_ROOT)
-        timer_win.transient(self.root)
-        timer_win.grab_set()
-        tk.Label(timer_win, text="Otimizacao de JOGO por IA", bg=BG_ROOT,
-                 fg=TEXT_MAIN, font=("Segoe UI", 13, "bold")).pack(pady=(16, 4))
-        tk.Label(timer_win, text="Pesquisando, capturando tela, testando FPS...",
-                 bg=BG_ROOT, fg=TEXT_MUT, font=FONT).pack(pady=(0, 10))
-        timer_label = tk.Label(timer_win, text="", bg=BG_ROOT, fg=GREEN,
-                               font=("Segoe UI", 26, "bold"))
-        timer_label.pack(pady=4)
-        status_label = tk.Label(timer_win, text="Aguarde...", bg=BG_ROOT, fg=TEXT_MUT,
-                                font=FONT)
-        status_label.pack(pady=4)
-
-        def on_timer(seconds):
-            self.root.after(0, lambda s=seconds: timer_label.config(
-                text=(str(s) + "s" if s > 0 else "Concluido")))
-
         def worker():
-            def on_log(m):
-                self.root.after(0, lambda m=m: self.log(m))
-            game_opt.ai_optimize_game(self.hardware_info, game, self.tweakbook, level,
-                                      on_log=on_log, on_timer=on_timer)
-            self.root.after(0, lambda: timer_win.destroy())
-            self.root.after(0, lambda: messagebox.showinfo("NitroWin",
-                "Otimizacao de jogo por IA concluida."))
+            ai.trim_system_ram()
+            book = build_tweakbook([game])
+            ai.live_optimize(game, book, level, on_log=self._thread_log)
+        self._run_async(worker)
 
-        threading.Thread(target=worker, daemon=True).start()
-
-    def live_optimize(self):
-        games = self.get_selected_games()
-        if not games:
-            messagebox.showwarning("Aviso", "Selecione um jogo na lista.")
+    def action_ai_optimize_game(self):
+        if self.selected_game_idx is None:
             return
-        game = games[0]
-        level = self.level_var.get()
-        if self.tweakbook is None:
-            self.tweakbook = build_tweakbook(self.selected_games if self.selected_games else [game])
-        ai.live_optimize(game, self.tweakbook, level, on_log=self.log)
+        game = self.games[self.selected_game_idx]
+        session = game_opt.AIGameOptimizerSession(self.hardware_info, game, on_log=self._thread_log)
 
-    def download_ai(self):
-        if ai.has_llm():
-            messagebox.showinfo("IA", "O modelo de IA ja esta baixado.")
-            return
-        msg = ("O motor de IA (llama.cpp) ja vem embutido no NitroWin.\n\n"
-               "Para ativar recomendacoes inteligentes, e necessario baixar apenas o\n"
-               "modelo de IA (~490 MB, Qwen2.5-0.5B). Ele analisa seu hardware e guias\n"
-               "da internet para sugerir ajustes de desempenho e graficos.\n\n"
-               "O download e feito uma unica vez e fica salvo em %LOCALAPPDATA%\\\\NitroWin\\\\ai.\n\n"
-               "Deseja baixar agora?")
-        if not messagebox.askyesno("Baixar modelo de IA", msg):
-            self.log("Download do modelo de IA cancelado pelo usuario.")
-            return
+        win = ctk.CTkToplevel(self)
+        win.title(f"Otimização Guiada por IA — {game['name']}")
+        win.geometry("620x540")
+        win.configure(fg_color=C_BG)
+        win.transient(self)
+        win.grab_set()
 
-        def worker():
-            def on_progress(pct, downloaded, total):
-                self.root.after(0, lambda: self.log(
-                    "Progresso: " + str(pct) + "% (" + str(downloaded // (1024 * 1024))
-                    + " MB / " + str(total // (1024 * 1024)) + " MB)"))
+        ctk.CTkLabel(
+            win, text=f"Otimização Automatizada: {game['name']}",
+            font=ctk.CTkFont("Segoe UI", 20, "bold"), text_color=C_TEXT,
+        ).pack(anchor="w", padx=22, pady=(18, 2))
+        status_lbl = ctk.CTkLabel(
+            win, text="A IA está analisando seu PC e aplicando o melhor perfil inicial...",
+            font=ctk.CTkFont("Segoe UI", 12), text_color=C_ACCENT,
+        )
+        status_lbl.pack(anchor="w", padx=22, pady=(0, 12))
 
-            def on_log(m):
-                self.root.after(0, lambda m=m: self.log(m))
+        info_box = ctk.CTkTextbox(win, height=150, fg_color=C_CARD, text_color=C_TEXT, font=ctk.CTkFont("Segoe UI", 12))
+        info_box.pack(fill="x", padx=22, pady=(0, 12))
 
-            ok = ai.setup_ai(on_log=on_log, on_progress=on_progress)
-            if ok:
-                self.root.after(0, lambda: messagebox.showinfo(
-                    "IA", "Modelo de IA baixado e configurado com sucesso!"))
-                self.root.after(0, self._update_ai_status)
-            else:
-                self.root.after(0, lambda: messagebox.showerror(
-                    "IA", "Falha ao baixar o modelo. Verifique sua conexao."))
+        # Controles do jogo (Abrir / Fechar para teste)
+        test_row = ctk.CTkFrame(win, fg_color="transparent")
+        test_row.pack(fill="x", padx=22, pady=(0, 14))
+        btn_open = ctk.CTkButton(
+            test_row, text="Abrir Jogo para Testar", height=38, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 13, "bold"),
+            fg_color=C_GREEN, hover_color=C_GREEN_H, text_color="#04120d",
+            state="disabled", command=lambda: self._run_async(session.launch_game),
+        )
+        btn_open.pack(side="left", expand=True, fill="x", padx=(0, 8))
+        btn_close = ctk.CTkButton(
+            test_row, text="Fechar Jogo", height=38, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 13, "bold"),
+            fg_color=C_CARD_ALT, hover_color=C_BORDER, text_color=C_TEXT,
+            state="disabled", command=lambda: self._run_async(session.close_game),
+        )
+        btn_close.pack(side="left", expand=True, fill="x")
 
-        threading.Thread(target=worker, daemon=True).start()
+        # Pergunta de feedback guiado
+        ctk.CTkLabel(
+            win, text="Como o jogo ficou para você? Escolha uma opção para a IA ajustar:",
+            font=ctk.CTkFont("Segoe UI", 13, "bold"), text_color=C_TEXT,
+        ).pack(anchor="w", padx=22, pady=(0, 8))
 
-    def delete_ai(self):
-        if not messagebox.askyesno("Apagar modelo de IA", "Remover o modelo de IA baixado?"):
-            return
-        ok = ai.delete_model(on_log=self.log)
-        if ok:
-            self._update_ai_status()
-            messagebox.showinfo("IA", "Modelo de IA removido.")
+        fb_frame = ctk.CTkFrame(win, fg_color="transparent")
+        fb_frame.pack(fill="x", padx=22)
+
+        def apply_and_show(profile_key):
+            btn_open.configure(state="disabled")
+            btn_close.configure(state="disabled")
+            status_lbl.configure(text="IA aplicando otimizações e analisando seu hardware...")
+            def worker():
+                session.close_game()
+                res = session.apply_profile(profile_key)
+                prof = res["profile"]
+                txt = (
+                    f"Perfil ativo: {prof['title']}\n"
+                    f"O que foi feito: {prof['summary']}\n"
+                    f"Ajustes aplicados: {res['applied_count']}  |  RAM liberada: +{res['freed_mb']} MB\n\n"
+                    f"{res['ai_note']}"
+                )
+                def done():
+                    status_lbl.configure(text=f"Pronto! Perfil '{prof['title']}' ativo. Abra o jogo para testar.")
+                    info_box.delete("1.0", "end")
+                    info_box.insert("end", txt)
+                    btn_open.configure(state="normal")
+                    btn_close.configure(state="normal")
+                self.after(0, done)
+            self._run_async(worker)
+
+        ctk.CTkButton(
+            fb_frame, text="Está ótimo! Manter assim e concluir", height=36, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 13, "bold"),
+            fg_color=C_ACCENT, hover_color=C_ACCENT_H, text_color="#041016",
+            command=lambda: (win.destroy(), messagebox.showinfo("NitroWin", f"Otimização mantida para {game['name']}!")),
+        ).pack(fill="x", pady=3)
+
+        row_adj = ctk.CTkFrame(fb_frame, fg_color="transparent")
+        row_adj.pack(fill="x", pady=3)
+        ctk.CTkButton(
+            row_adj, text="Quero mais FPS", height=34, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 12, "bold"), fg_color=C_CARD_ALT, hover_color=C_BORDER,
+            command=lambda: apply_and_show("max_fps"),
+        ).pack(side="left", expand=True, fill="x", padx=(0, 6))
+        ctk.CTkButton(
+            row_adj, text="Mais Qualidade / Nitidez", height=34, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 12, "bold"), fg_color=C_CARD_ALT, hover_color=C_BORDER,
+            command=lambda: apply_and_show("quality_sharp"),
+        ).pack(side="left", expand=True, fill="x", padx=(0, 6))
+        ctk.CTkButton(
+            row_adj, text="Está travando (Stuttering)", height=34, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 12, "bold"), fg_color=C_CARD_ALT, hover_color=C_BORDER,
+            command=lambda: apply_and_show("stability"),
+        ).pack(side="left", expand=True, fill="x")
+
+        ctk.CTkButton(
+            fb_frame, text="Reverter tudo para o original", height=32, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 12), fg_color="transparent", hover_color="#3b1d28", text_color=C_RED,
+            command=lambda: (session.revert_all(), win.destroy(), messagebox.showinfo("NitroWin", "Alterações revertidas.")),
+        ).pack(fill="x", pady=(6, 0))
+
+        # Inicia automaticamente com o melhor perfil escolhido pela IA
+        initial_prof = session.choose_initial_profile()
+        apply_and_show(initial_prof)
 
     def toggle_assistant(self):
         if self.assistant_running:
             self.assistant.stop()
             self.assistant_running = False
-            self.assistant_btn.config(text=" Assistente: OFF", fg=TEXT_MUT, bg=BG_PANEL)
+            self.sb_ai_status.configure(text="Desligado", text_color=C_MUTED)
+            self.sb_ai_btn.configure(text="Ativar Monitoramento", fg_color=C_ACCENT, text_color="#041016")
+            self.ai_page_switch.deselect()
+            self.mon_stats_lbl.configure(text="Status: Desligado  |  Jogo ativo: Nenhum")
         else:
+            self.assistant.set_games(self.games)
             self.assistant.start()
             self.assistant_running = True
-            self.assistant_btn.config(text=" Assistente: ON", fg=GREEN, bg=BG_PANEL)
+            self.sb_ai_status.configure(text="Ativo (Monitorando)", text_color=C_GREEN)
+            self.sb_ai_btn.configure(text="Desligar Monitoramento", fg_color=C_CARD_ALT, text_color=C_TEXT)
+            self.ai_page_switch.select()
 
-    def revert(self):
-        if self.win_backup_path and os.path.exists(self.win_backup_path):
-            bk.restore_windows(self.win_backup_path)
-            self.log("Windows restaurado do backup.")
-        for g in self.selected_games:
-            bk.restore_game(g)
-            self.log("Jogo restaurado: " + g["name"])
-        if self.tweakbook:
-            self.tweakbook.restore()
-            self.log("Ajustes de registro removidos.")
-        messagebox.showinfo("NitroWin", "Alteracoes revertidas.")
+    def _thread_assistant_status(self, st):
+        def upd():
+            game_txt = st.get("active_game") or "Nenhum"
+            freed = st.get("total_mb_freed", 0)
+            self.mon_stats_lbl.configure(
+                text=f"Status: ATIVO  |  RAM: {st['ram_percent']}% ({st['ram_free_gb']} GB livres)  |  Jogo ativo: {game_txt}  |  RAM liberada: {freed} MB"
+            )
+        self.after(0, upd)
+
+    def _refresh_ai_status(self):
+        if ai.has_llm():
+            self.ai_model_lbl.configure(text="Modelo local Qwen2.5-0.5B instalado e pronto (llama.cpp).", text_color=C_GREEN)
+            self.btn_dl_ai.configure(state="disabled")
+            self.btn_del_ai.configure(state="normal")
+        else:
+            self.ai_model_lbl.configure(text="Motor embutido pronto. Modelo local opcional (~490 MB) não baixado — recomendações por regras já funcionam.", text_color=C_AMBER)
+            self.btn_dl_ai.configure(state="normal")
+            self.btn_del_ai.configure(state="disabled")
+
+    def _ai_recommend_worker(self):
+        game = self.games[self.selected_game_idx] if self.selected_game_idx is not None else None
+        rec = ai.recommend(self.hardware_info, game, None, on_log=self._thread_log, context=self.games, level=self.level_var.get())
+        def show():
+            self.ai_output.delete("1.0", "end")
+            self.ai_output.insert("end", rec)
+        self.after(0, show)
+
+    def action_download_ai(self):
+        if not messagebox.askyesno("Baixar Modelo IA", "Deseja baixar o modelo local Qwen2.5-0.5B (~490 MB) para recomendações offline?"):
+            return
+        def worker():
+            ok = ai.setup_ai(on_log=self._thread_log)
+            self.after(0, self._refresh_ai_status)
+            if ok:
+                self.after(0, lambda: messagebox.showinfo("NitroWin", "Modelo local baixado com sucesso!"))
+            else:
+                self.after(0, lambda: messagebox.showerror("NitroWin", "Falha ao baixar modelo. Verifique a conexão."))
+        self._run_async(worker)
+
+    def action_delete_ai(self):
+        if not messagebox.askyesno("Apagar Modelo", "Remover o modelo de IA local baixado?"):
+            return
+        ai.delete_model(on_log=self.log)
+        self._refresh_ai_status()
+
+    def _find_orphans_worker(self):
+        import winopt.cleanup as cleanup_mod
+        self._thread_log("Procurando arquivos temporários e órfãos...")
+        self.orphan_files = cleanup_mod.find_orphan_files()
+        self._thread_log(f"{len(self.orphan_files)} arquivo(s) temporário(s) encontrado(s).")
+
+    def action_delete_orphans(self):
+        if not self.orphan_files:
+            messagebox.showinfo("Limpeza", "Clique primeiro em 'Procurar Arquivos Temporários'.")
+            return
+        if not messagebox.askyesno("Confirmar Limpeza", f"Excluir {len(self.orphan_files)} arquivo(s) temporário(s)?"):
+            return
+        def worker():
+            removed = 0
+            for p in self.orphan_files:
+                try:
+                    os.remove(p)
+                    removed += 1
+                except OSError:
+                    pass
+            self.orphan_files = []
+            self._thread_log(f"Limpeza concluída: {removed} arquivo(s) removido(s).")
+        self._run_async(worker)
+
+    def _on_close(self):
+        self.withdraw()
+        self.log("NitroWin minimizado para a bandeja do sistema.")
+
+    def _restore_window(self):
+        self.deiconify()
+        self.lift()
+        self.focus_force()
+
+    def quit_app(self):
+        if self.assistant_running:
+            self.assistant.stop()
+        self.tray.stop()
+        self.destroy()
 
 
 def main():
-    root = tk.Tk()
-    app = WinOptApp(root)
-    root.mainloop()
+    if getattr(sys, "frozen", False):
+        os.chdir(os.path.dirname(sys.executable))
+    else:
+        os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    app = NitroWinApp()
+    app.mainloop()
 
 
 if __name__ == "__main__":
