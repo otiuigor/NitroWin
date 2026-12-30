@@ -8,6 +8,7 @@ import tkinter as tk
 from tkinter import messagebox, filedialog, simpledialog
 
 import customtkinter as ctk
+from PIL import Image
 
 from winopt import __version__ as APP_VERSION
 from winopt import hardware as hw
@@ -20,22 +21,27 @@ from winopt import game_opt
 from winopt import overlay as ov_mod
 from winopt import tray as tray_mod
 
-# Paleta moderna (Dark Slate + Cyan/Emerald)
-C_BG = "#0b0f17"
-C_SIDEBAR = "#111827"
-C_CARD = "#161f30"
-C_CARD_ALT = "#1d283d"
-C_BORDER = "#263248"
-C_TEXT = "#f1f5f9"
-C_MUTED = "#94a3b8"
-C_ACCENT = "#06b6d4"       # Cyan
-C_ACCENT_H = "#0891b2"
-C_GREEN = "#10b981"        # Emerald
-C_GREEN_H = "#059669"
+# Paleta Obsidian Black & Crimson Red (Força & Inteligência)
+C_BG = "#08080a"
+C_SIDEBAR = "#0e0a0c"
+C_CARD = "#151013"
+C_CARD_ALT = "#24161b"
+C_BORDER = "#3f1c24"
+C_TEXT = "#f8fafc"
+C_MUTED = "#a1949a"
+C_ACCENT = "#ef4444"       # Crimson Red
+C_ACCENT_H = "#dc2626"
+C_GREEN = "#22c55e"        # Emerald Active
+C_GREEN_H = "#16a34a"
 C_AMBER = "#f59e0b"
-C_RED = "#ef4444"
-C_RED_H = "#dc2626"
-C_PURPLE = "#8b5cf6"
+C_RED = "#b91c1c"
+C_RED_H = "#991b1b"
+C_PURPLE = "#dc2626"
+
+
+def _asset_path(rel):
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, rel)
 
 
 class NitroWinApp(ctk.CTk):
@@ -48,6 +54,12 @@ class NitroWinApp(ctk.CTk):
         self.geometry("1180x760")
         self.minsize(1020, 680)
         self.configure(fg_color=C_BG)
+        try:
+            ico = _asset_path("icon.ico")
+            if os.path.exists(ico):
+                self.iconbitmap(ico)
+        except Exception:
+            pass
 
         # Estado
         self.hardware_info = None
@@ -94,9 +106,16 @@ class NitroWinApp(ctk.CTk):
         sb.grid(row=0, column=0, sticky="nsew")
         sb.grid_propagate(False)
 
-        # Logo
+        # Logo com Emblema do Dragão
         logo_box = ctk.CTkFrame(sb, fg_color="transparent")
-        logo_box.pack(fill="x", padx=20, pady=(24, 6))
+        logo_box.pack(fill="x", padx=18, pady=(20, 6))
+        try:
+            ico_png = _asset_path(os.path.join("assets", "dragon_icon.png"))
+            if os.path.exists(ico_png):
+                self._logo_img = ctk.CTkImage(Image.open(ico_png), size=(38, 38))
+                ctk.CTkLabel(logo_box, text="", image=self._logo_img).pack(side="left", padx=(0, 10))
+        except Exception:
+            pass
         ctk.CTkLabel(
             logo_box, text="NITRO", font=ctk.CTkFont("Segoe UI", 22, "bold"),
             text_color=C_TEXT,
@@ -104,7 +123,7 @@ class NitroWinApp(ctk.CTk):
         ctk.CTkLabel(
             logo_box, text="WIN", font=ctk.CTkFont("Segoe UI", 22, "bold"),
             text_color=C_ACCENT,
-        ).pack(side="left", padx=(4, 0))
+        ).pack(side="left", padx=(3, 0))
 
         self.os_badge = ctk.CTkLabel(
             sb, text="Detectando Windows...", font=ctk.CTkFont("Segoe UI", 12),
@@ -254,15 +273,39 @@ class NitroWinApp(ctk.CTk):
         p = ctk.CTkScrollableFrame(self.page_container, fg_color="transparent")
         self.pages["overview"] = p
 
-        # Cabeçalho
+        # Banner Hero do Dragão (Força & Inteligência)
+        hero = ctk.CTkFrame(p, fg_color="#0c0809", corner_radius=14, border_width=1, border_color=C_BORDER, height=175)
+        hero.pack(fill="x", pady=(0, 16))
+        hero.pack_propagate(False)
+        try:
+            bg_png = _asset_path(os.path.join("assets", "dragon_bg.png"))
+            if os.path.exists(bg_png):
+                raw_bg = Image.open(bg_png)
+                w_img, h_img = raw_bg.size
+                crop_h = int(w_img * 0.24)
+                top_y = max(0, (h_img - crop_h) // 2)
+                cropped = raw_bg.crop((0, top_y, w_img, top_y + crop_h))
+                self._hero_img = ctk.CTkImage(cropped, size=(900, 175))
+                bg_lbl = ctk.CTkLabel(hero, text="", image=self._hero_img)
+                bg_lbl.place(relx=1.0, rely=0.5, anchor="e")
+        except Exception:
+            pass
         ctk.CTkLabel(
-            p, text="Visão Geral do Sistema", font=ctk.CTkFont("Segoe UI", 24, "bold"),
-            text_color=C_TEXT,
-        ).pack(anchor="w")
+            hero, text="NITROWIN  //  FORÇA & INTELIGÊNCIA",
+            font=ctk.CTkFont("Segoe UI", 11, "bold"), text_color=C_ACCENT, fg_color="transparent",
+        ).place(x=24, y=28)
         ctk.CTkLabel(
-            p, text="Acompanhe seu hardware em tempo real e otimize o Windows 10/11 com segurança.",
-            font=ctk.CTkFont("Segoe UI", 13), text_color=C_MUTED,
-        ).pack(anchor="w", pady=(2, 16))
+            hero, text="Central de Desempenho",
+            font=ctk.CTkFont("Segoe UI", 28, "bold"), text_color=C_TEXT, fg_color="transparent",
+        ).place(x=24, y=52)
+        ctk.CTkLabel(
+            hero, text="Otimização completa para Windows 10 & 11 com IA ativa, prioridade para jogos e reversão em 1 clique.",
+            font=ctk.CTkFont("Segoe UI", 12), text_color="#d6cfd2", fg_color="transparent",
+        ).place(x=24, y=96)
+        ctk.CTkLabel(
+            hero, text=f"Versão {APP_VERSION}  •  100% Reversível (F9)",
+            font=ctk.CTkFont("Consolas", 11), text_color=C_MUTED, fg_color="transparent",
+        ).place(x=24, y=132)
 
         # Grid de 3 cards de hardware
         cards = ctk.CTkFrame(p, fg_color="transparent")
