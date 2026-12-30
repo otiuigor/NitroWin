@@ -1,5 +1,6 @@
 """NitroWin - Otimizador Moderno para Windows 10 e 11 com Assistente IA."""
 
+import ctypes
 import os
 import sys
 import threading
@@ -8,6 +9,7 @@ from tkinter import messagebox, filedialog, simpledialog
 
 import customtkinter as ctk
 
+from winopt import __version__ as APP_VERSION
 from winopt import hardware as hw
 from winopt import games as gm
 from winopt.tweaks import build_tweakbook, get_system_tweaks
@@ -42,7 +44,7 @@ class NitroWinApp(ctk.CTk):
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("dark-blue")
 
-        self.title("NitroWin — Otimizador Windows 10 & 11")
+        self.title(f"NitroWin v{APP_VERSION} — Otimizador Windows 10 & 11")
         self.geometry("1180x760")
         self.minsize(1020, 680)
         self.configure(fg_color=C_BG)
@@ -64,8 +66,9 @@ class NitroWinApp(ctk.CTk):
             on_status=self._thread_assistant_status,
         )
         self.overlay = ov_mod.OptimizationOverlay(self)
-        self.tray = tray_mod.SystemTray("NitroWin — rodando em segundo plano")
+        self.tray = tray_mod.SystemTray(f"NitroWin v{APP_VERSION} — clique para abrir")
         self.tray.on_restore = lambda: self.after(0, self._restore_window)
+        self.tray.on_quit = lambda: self.after(0, self.quit_app)
         self.tray.start()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -994,10 +997,38 @@ class NitroWinApp(ctk.CTk):
         self.focus_force()
 
     def quit_app(self):
-        if self.assistant_running:
-            self.assistant.stop()
-        self.tray.stop()
-        self.destroy()
+        try:
+            if self.assistant_running:
+                self.assistant.stop()
+            self.tray.stop()
+        except Exception:
+            pass
+        try:
+            self.quit()
+            self.destroy()
+        except Exception:
+            pass
+
+
+_INSTANCE_MUTEX = None
+
+
+def _acquire_single_instance():
+    """Garante que apenas uma instância do NitroWin rode por vez no Windows."""
+    global _INSTANCE_MUTEX
+    kernel32 = ctypes.windll.kernel32
+    _INSTANCE_MUTEX = kernel32.CreateMutexW(None, False, "Local\\NitroWinSingleInstanceMutex")
+    if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+        try:
+            user32 = ctypes.windll.user32
+            hwnd = user32.FindWindowW(None, f"NitroWin v{APP_VERSION} — Otimizador Windows 10 & 11")
+            if hwnd:
+                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                user32.SetForegroundWindow(hwnd)
+        except Exception:
+            pass
+        return False
+    return True
 
 
 def main():
@@ -1005,6 +1036,8 @@ def main():
         os.chdir(os.path.dirname(sys.executable))
     else:
         os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    if not _acquire_single_instance():
+        return
     app = NitroWinApp()
     app.mainloop()
 
