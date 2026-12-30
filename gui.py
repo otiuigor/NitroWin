@@ -211,7 +211,12 @@ class NitroWinApp(ctk.CTk):
             footer, text="Pronto. Todas as otimizações são 100% reversíveis.",
             font=ctk.CTkFont("Segoe UI", 12), text_color=C_MUTED, anchor="w",
         )
-        self.last_log_lbl.pack(side="left", fill="x", expand=True, padx=(4, 14))
+        self.last_log_lbl.pack(side="left", fill="x", expand=True, padx=(4, 10))
+        ctk.CTkButton(
+            footer, text="Manual / Ajuda (?)", width=135, height=28, corner_radius=6,
+            fg_color=C_CARD_ALT, hover_color=C_ACCENT_H, text_color=C_TEXT,
+            font=ctk.CTkFont("Segoe UI", 12, "bold"), command=self.show_manual,
+        ).pack(side="right", padx=14, pady=6)
 
         self.log_box = ctk.CTkTextbox(
             self.main_wrap, height=130, fg_color="#070a10", text_color="#cbd5e1",
@@ -1029,6 +1034,43 @@ class NitroWinApp(ctk.CTk):
             self.orphan_files = []
             self._thread_log(f"Limpeza concluída: {removed} arquivo(s) removido(s).")
         self._run_async(worker)
+
+    def show_manual(self):
+        """Abre o Manual do Usuário integrado dentro do NitroWin."""
+        win = ctk.CTkToplevel(self)
+        win.title(f"Manual do NitroWin v{APP_VERSION}")
+        win.geometry("760x600")
+        win.configure(fg_color=C_BG)
+        win.transient(self)
+
+        ctk.CTkLabel(
+            win, text="Manual Oficial do NitroWin",
+            font=ctk.CTkFont("Segoe UI", 20, "bold"), text_color=C_ACCENT,
+        ).pack(anchor="w", padx=20, pady=(16, 4))
+
+        box = ctk.CTkTextbox(
+            win, fg_color=C_CARD, text_color=C_TEXT,
+            font=ctk.CTkFont("Segoe UI", 13), wrap="word",
+        )
+        box.pack(fill="both", expand=True, padx=20, pady=(4, 14))
+
+        manual_text = "Manual não encontrado."
+        mpath = _asset_path("MANUAL_NITROWIN.md")
+        if os.path.exists(mpath):
+            try:
+                with open(mpath, "r", encoding="utf-8") as f:
+                    manual_text = f.read()
+            except Exception:
+                pass
+        box.insert("1.0", manual_text)
+        box.configure(state="disabled")
+
+        ctk.CTkButton(
+            win, text="Fechar Manual", height=36, corner_radius=8,
+            font=ctk.CTkFont("Segoe UI", 13, "bold"),
+            fg_color=C_ACCENT, hover_color=C_ACCENT_H, text_color="#ffffff",
+            command=win.destroy,
+        ).pack(pady=(0, 14))
 
     def _on_close(self):
         self.withdraw()
