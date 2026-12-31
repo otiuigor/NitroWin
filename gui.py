@@ -869,10 +869,10 @@ class NitroWinApp(ctk.CTk):
         test_row = ctk.CTkFrame(win, fg_color="transparent")
         test_row.pack(fill="x", padx=22, pady=(0, 14))
         btn_open = ctk.CTkButton(
-            test_row, text="Abrir Jogo para Testar", height=38, corner_radius=8,
+            test_row, text="Testar Jogo com IA (Não toque no mouse)", height=38, corner_radius=8,
             font=ctk.CTkFont("Segoe UI", 13, "bold"),
             fg_color=C_GREEN, hover_color=C_GREEN_H, text_color="#04120d",
-            state="disabled", command=lambda: self._run_async(session.launch_game),
+            state="disabled", command=lambda: self._run_async(lambda: session.run_automated_test(overlay=self.overlay)),
         )
         btn_open.pack(side="left", expand=True, fill="x", padx=(0, 8))
         btn_close = ctk.CTkButton(
