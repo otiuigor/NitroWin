@@ -82,15 +82,17 @@ class MultiRegTweak:
 
 
 class PowerPlanTweak:
-    """Ativa o plano de energia Alto Desempenho ou Desempenho Máximo e salva o anterior."""
+    """Ativa Desempenho Máximo Absoluto (Ultimate Performance 24/7): CPU 100%, PCIe/USB sem economia, telas e PC NUNCA desligam."""
+
+    ULTIMATE_TEMPLATE = "e9a42b02-d5df-448d-aa00-03f14749eb61"
 
     def __init__(self):
         self.id = "power_high_perf"
-        self.name = "Plano de Energia: Alto Desempenho"
+        self.name = "Energia: Desempenho Máximo Absoluto 24/7 (Telas Nunca Desligam)"
         self.category = "Energia & CPU"
         self.description = (
-            "Ativa o plano de Alto Desempenho (ou Desempenho Máximo) do Windows para "
-            "evitar queda de clock da CPU durante jogos e tarefas pesadas."
+            "Ativa o plano Desempenho Máximo (Ultimate Performance), trava CPU em 100% sem redução de clock, "
+            "desativa economia de PCIe/USB/Disco e configura o PC e as telas para NUNCA desligarem ou suspenderem."
         )
         self.impact = "Alto"
         self.level = "equilibrado"
@@ -100,26 +102,29 @@ class PowerPlanTweak:
         self.applied = False
 
     @staticmethod
-    def _get_active_guid():
+    def _run_powercfg(args):
         try:
-            out = subprocess.run(
-                ["powercfg", "/getactivescheme"],
-                capture_output=True, text=True, timeout=6, creationflags=_NO_WINDOW,
+            return subprocess.run(
+                ["powercfg"] + args,
+                capture_output=True, text=True, timeout=8, creationflags=_NO_WINDOW,
             )
-            m = re.search(r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})", out.stdout)
-            return m.group(1) if m else None
         except Exception:
             return None
 
-    @staticmethod
-    def _find_best_perf_guid():
-        try:
-            out = subprocess.run(
-                ["powercfg", "/list"],
-                capture_output=True, text=True, timeout=6, creationflags=_NO_WINDOW,
-            )
-            high_guid = None
-            ultimate_guid = None
+    @classmethod
+    def _get_active_guid(cls):
+        out = cls._run_powercfg(["/getactivescheme"])
+        if out and out.stdout:
+            m = re.search(r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})", out.stdout)
+            return m.group(1) if m else None
+        return None
+
+    @classmethod
+    def _find_or_create_ultimate_guid(cls):
+        out = cls._run_powercfg(["/list"])
+        high_guid = None
+        ultimate_guid = None
+        if out and out.stdout:
             for line in out.stdout.splitlines():
                 m = re.search(r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})", line)
                 if not m:
@@ -129,32 +134,59 @@ class PowerPlanTweak:
                     ultimate_guid = m.group(1)
                 elif "alto desempenho" in low or "high performance" in low:
                     high_guid = m.group(1)
-            return ultimate_guid or high_guid or "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
-        except Exception:
-            return "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
+        if not ultimate_guid:
+            dup = cls._run_powercfg(["-duplicatescheme", cls.ULTIMATE_TEMPLATE])
+            if dup and dup.stdout:
+                m = re.search(r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})", dup.stdout)
+                if m:
+                    ultimate_guid = m.group(1)
+        return ultimate_guid or high_guid or "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
 
     def apply(self):
         self._prev_guid = self._get_active_guid()
-        target = self._find_best_perf_guid()
-        try:
-            res = subprocess.run(
-                ["powercfg", "/setactive", target],
-                capture_output=True, text=True, timeout=6, creationflags=_NO_WINDOW,
-            )
-            self.applied = (res.returncode == 0)
-            return self.applied
-        except Exception:
+        target = self._find_or_create_ultimate_guid()
+        res = self._run_powercfg(["/setactive", target])
+        if not res or res.returncode != 0:
             return False
+
+        # Telas, suspensão, hibernação e discos: NUNCA desligar (0 = nunca)
+        for setting in (
+            ["/change", "monitor-timeout-ac", "0"],
+            ["/change", "monitor-timeout-dc", "0"],
+            ["/change", "standby-timeout-ac", "0"],
+            ["/change", "standby-timeout-dc", "0"],
+            ["/change", "hibernate-timeout-ac", "0"],
+            ["/change", "hibernate-timeout-dc", "0"],
+            ["/change", "disk-timeout-ac", "0"],
+            ["/change", "disk-timeout-dc", "0"],
+            # CPU 100% mínimo e máximo
+            ["/setacvalueindex", "SCHEME_CURRENT", "SUB_PROCESSOR", "PROCTHROTTLEMIN", "100"],
+            ["/setacvalueindex", "SCHEME_CURRENT", "SUB_PROCESSOR", "PROCTHROTTLEMAX", "100"],
+            # PCI Express Link State Power Management: Desligado (máximo para GPU/NVMe)
+            ["/setacvalueindex", "SCHEME_CURRENT", "SUB_PCIEXPRESS", "ASPM", "0"],
+            # Suspensão seletiva de USB: Desativada
+            ["/setacvalueindex", "SCHEME_CURRENT", "2a737441-1930-4402-8d77-b2bebba308a3",
+             "48e6b7a6-50f5-4782-a5d4-53bb8f07e226", "0"],
+            ["/setactive", "SCHEME_CURRENT"],
+        ):
+            self._run_powercfg(setting)
+
+        # Garante via API do Windows que tela e sistema permaneçam sempre acordados
+        try:
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001 | 0x00000002)
+        except Exception:
+            pass
+
+        self.applied = True
+        return True
 
     def restore(self):
         if self._prev_guid:
-            try:
-                subprocess.run(
-                    ["powercfg", "/setactive", self._prev_guid],
-                    capture_output=True, text=True, timeout=6, creationflags=_NO_WINDOW,
-                )
-            except Exception:
-                pass
+            self._run_powercfg(["/setactive", self._prev_guid])
+        try:
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+        except Exception:
+            pass
         self.applied = False
 
 
